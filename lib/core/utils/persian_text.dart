@@ -178,12 +178,60 @@ String normalizeExtractedPdfText(String text, List<GlyphBox> boxes) {
       kept.add(glyph);
     }
 
-    final resolved = _resolveLine(kept);
+    final spaced = <_Glyph>[];
+    for (var i = 0; i < kept.length; i++) {
+      final glyph = kept[i];
+      if (i > 0 &&
+          _isRtlLetter(kept[i - 1].code) &&
+          _isRtlLetter(glyph.code) &&
+          _joinsToLeft(glyph.code)) {
+        final previous = kept[i - 1];
+        final gap = glyph.left - previous.right;
+        // Some PDFs encode a word separator as a large text-positioning
+        // adjustment instead of a space glyph. The extracted space may then
+        // be stranded elsewhere on the line. Recover a separator from the
+        // visible gap, but keep the threshold below normal inter-word spacing.
+        final threshold = math.max(
+          0.75,
+          0.075 * math.max(previous.height, glyph.height),
+        );
+        if (gap > threshold) {
+          spaced.add(
+            _Glyph(
+              index: glyph.index,
+              code: 0x20,
+              left: previous.right,
+              right: glyph.left,
+              bottom: math.min(previous.bottom, glyph.bottom),
+              top: math.max(previous.top, glyph.top),
+            ),
+          );
+        }
+      }
+      spaced.add(glyph);
+    }
+
+    final resolved = _resolveLine(spaced);
     final cleaned = _cleanupExtractedLine(resolved);
     if (cleaned.isNotEmpty) output.add(cleaned);
   }
   return output.join('\n');
 }
+
+bool _joinsToLeft(int code) =>
+    code != 0x0621 && // ء
+    code != 0x0622 && // آ
+    code != 0x0623 && // أ
+    code != 0x0624 && // ؤ
+    code != 0x0625 && // إ
+    code != 0x0627 && // ا
+    code != 0x0629 && // ة
+    code != 0x062F && // د
+    code != 0x0630 && // ذ
+    code != 0x0631 && // ر
+    code != 0x0632 && // ز
+    code != 0x0648 && // و
+    code != 0x0698; // ژ
 
 /// Maps indices of pdfrx's formatted page text back onto raw PDFium text and
 /// normalizes the selected range from the raw glyph geometry.

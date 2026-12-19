@@ -89,6 +89,21 @@ void main() {
     });
   });
 
+  test('restores a missing space between Persian words from glyph gap', () {
+    const raw = 'بهتدریج';
+    final boxes = <GlyphBox>[
+      (left: 83.27, bottom: 428.42, right: 85.36, top: 433.76),
+      (left: 79.30, bottom: 430.66, right: 83.52, top: 435.32),
+      (left: 75.71, bottom: 430.66, right: 78.38, top: 436.08),
+      (left: 71.12, bottom: 430.64, right: 76.06, top: 435.34),
+      (left: 66.80, bottom: 427.71, right: 70.18, top: 432.56),
+      (left: 63.59, bottom: 428.44, right: 66.37, top: 433.76),
+      (left: 57.91, bottom: 427.34, right: 63.89, top: 434.00),
+    ];
+
+    expect(normalizeExtractedPdfText(raw, boxes), 'به تدریج');
+  });
+
   group('normalizeExtractedPdfRange (selected formatted pdfrx range)', () {
     late String rawText;
     late List<GlyphBox> rawBoxes;
