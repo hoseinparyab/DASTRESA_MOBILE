@@ -133,8 +133,47 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
   final TransformationController _zoomController = TransformationController();
   Size _viewport = Size.zero;
   bool _panMode = false;
+  bool _stripMode = false;
+  double _stripHeight = 0.055; // Normalized height for single-line band.
   bool _busy = false;
   bool _failed = false;
+
+  Future<void> _extractFullPage() async {
+    if (_busy || _preview == null) return;
+    setState(() => _rect = const Rect.fromLTRB(0, 0, 1, 1));
+    await _extract();
+  }
+
+  Rect _buildStripRect(Offset start, Offset current) {
+    final half = _stripHeight / 2;
+    final top = (current.dy - half).clamp(0.0, 1.0 - _stripHeight);
+    final left = start.dx < current.dx ? start.dx : current.dx;
+    final right = start.dx > current.dx ? start.dx : current.dx;
+    // If the user just tapped, select a full-width strip centered on y.
+    if ((right - left) < 0.02) {
+      return Rect.fromLTRB(0.02, top, 0.98, (top + _stripHeight).clamp(0.0, 1.0));
+    }
+    return Rect.fromLTRB(left, top, right, (top + _stripHeight).clamp(0.0, 1.0));
+  }
+
+  void _resizeRectVertical({required bool isTop, required double deltaNorm}) {
+    final r = _rect;
+    if (r == null) return;
+    const minH = 0.02;
+    if (isTop) {
+      final newTop = (r.top + deltaNorm).clamp(0.0, r.bottom - minH);
+      setState(() {
+        _rect = Rect.fromLTRB(r.left, newTop, r.right, r.bottom);
+        _stripHeight = (r.bottom - newTop).clamp(0.025, 0.25);
+      });
+    } else {
+      final newBottom = (r.bottom + deltaNorm).clamp(r.top + minH, 1.0);
+      setState(() {
+        _rect = Rect.fromLTRB(r.left, r.top, r.right, newBottom);
+        _stripHeight = (newBottom - r.top).clamp(0.025, 0.25);
+      });
+    }
+  }
   @override
   void dispose() {
     _zoomController.dispose();
@@ -223,7 +262,7 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
         ),
       );
       if (!mounted) return;
-      await _edit(text, rect);
+      await _edit(_cleanOcrOutput(text), rect);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -247,19 +286,53 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
     }
   }
 
+  /// Removes garbled edge lines caused by a crop rectangle slicing across the
+  /// top or bottom of a line (which Tesseract turns into chains of 1–2 char
+  /// fragments). Middle lines and short headings are left untouched.
+  String _cleanOcrOutput(String raw) {
+    final lines = raw
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    while (lines.length > 1 && _isGarbledEdgeLine(lines.first)) {
+      lines.removeAt(0);
+    }
+    while (lines.length > 1 && _isGarbledEdgeLine(lines.last)) {
+      lines.removeLast();
+    }
+    return lines.join('\n').trim();
+  }
+
+  bool _isGarbledEdgeLine(String line) {
+    final words = line
+        .split(RegExp(r'\s+'))
+        .map((w) => w.replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), ''))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.length < 6) return false;
+    final shortCount = words.where((w) => w.length <= 2).length;
+    final totalChars = words.fold<int>(0, (sum, w) => sum + w.length);
+    final avgLen = totalChars / words.length;
+    return (shortCount / words.length) >= 0.70 && avgLen <= 2.5;
+  }
+
   Future<void> _edit(String text, Rect rect) async {
     final controller = TextEditingController(text: text.trim());
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(tr('ویرایش نقل‌قول', 'Edit quote')),
-        content: TextField(
-          controller: controller,
-          minLines: 4,
-          maxLines: 10,
-          textDirection: TextDirection.rtl,
-          decoration: InputDecoration(
-            hintText: tr('متن استخراج‌شده', 'Extracted text'),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: controller,
+            minLines: 4,
+            maxLines: 10,
+            textDirection: TextDirection.rtl,
+            decoration: InputDecoration(
+              hintText: tr('متن استخراج‌شده', 'Extracted text'),
+            ),
           ),
         ),
         actions: [
@@ -326,42 +399,109 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: Text(
-                tr('دور متن کادر بکشید.', 'Draw a box around the text.'),
+                _stripMode
+                    ? tr(
+                        'روی خط بکشید؛ با نوار پایین ضخامت را تنظیم کنید.',
+                        'Drag along a line; adjust thickness below.',
+                      )
+                    : tr(
+                        'دور متن کادر بکشید یا دسته‌های بالا/پایین را جابه‌جا کنید.',
+                        'Draw a box or drag the top/bottom handles.',
+                      ),
+                textAlign: TextAlign.center,
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  tooltip: tr('کوچک‌نمایی', 'Zoom out'),
-                  onPressed: _busy ? null : () => _zoomBy(0.8),
-                  icon: const Icon(Icons.zoom_out),
-                ),
-                IconButton(
-                  tooltip: tr('بزرگ‌نمایی', 'Zoom in'),
-                  onPressed: _busy ? null : () => _zoomBy(1.25),
-                  icon: const Icon(Icons.zoom_in),
-                ),
-                IconButton(
-                  tooltip: tr('بازنشانی زوم', 'Reset zoom'),
-                  onPressed: _busy
-                      ? null
-                      : () => _zoomController.value = Matrix4.identity(),
-                  icon: const Icon(Icons.fit_screen),
-                ),
-                IconButton.filledTonal(
-                  tooltip: _panMode
-                      ? tr('انتخاب کادر', 'Select area')
-                      : tr('جابه‌جایی تصویر', 'Move image'),
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() => _panMode = !_panMode),
-                  icon: Icon(_panMode ? Icons.crop : Icons.pan_tool_outlined),
-                ),
-              ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: tr('کوچک‌نمایی', 'Zoom out'),
+                    onPressed: _busy ? null : () => _zoomBy(0.8),
+                    icon: const Icon(Icons.zoom_out),
+                  ),
+                  IconButton(
+                    tooltip: tr('بزرگ‌نمایی', 'Zoom in'),
+                    onPressed: _busy ? null : () => _zoomBy(1.25),
+                    icon: const Icon(Icons.zoom_in),
+                  ),
+                  IconButton(
+                    tooltip: tr('بازنشانی زوم', 'Reset zoom'),
+                    onPressed: _busy
+                        ? null
+                        : () => _zoomController.value = Matrix4.identity(),
+                    icon: const Icon(Icons.fit_screen),
+                  ),
+                  const SizedBox(width: 4),
+                  ChoiceChip(
+                    label: Text(tr('نوار خط', 'Line strip')),
+                    avatar: const Icon(Icons.horizontal_rule_rounded, size: 18),
+                    selected: _stripMode && !_panMode,
+                    onSelected: _busy
+                        ? null
+                        : (selected) => setState(() {
+                              _stripMode = selected;
+                              _panMode = false;
+                            }),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
+                    tooltip: _panMode
+                        ? tr('انتخاب کادر', 'Select area')
+                        : tr('جابه‌جایی تصویر', 'Move image'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _panMode = !_panMode),
+                    icon: Icon(_panMode ? Icons.crop : Icons.pan_tool_outlined),
+                  ),
+                ],
+              ),
             ),
+            if (_stripMode || _rect != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Text(
+                      tr('ضخامت نوار', 'Strip size'),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: _stripHeight.clamp(0.025, 0.25),
+                        min: 0.025,
+                        max: 0.25,
+                        onChanged: _busy
+                            ? null
+                            : (value) {
+                                setState(() {
+                                  _stripHeight = value;
+                                  final r = _rect;
+                                  if (r != null) {
+                                    final center = (r.top + r.bottom) / 2;
+                                    final top = (center - value / 2)
+                                        .clamp(0.0, 1.0 - value);
+                                    _rect = Rect.fromLTRB(
+                                      r.left,
+                                      top,
+                                      r.right,
+                                      (top + value).clamp(0.0, 1.0),
+                                    );
+                                  }
+                                });
+                              },
+                      ),
+                    ),
+                    Text(
+                      '${(_stripHeight * 100).round()}%',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, viewport) {
@@ -398,23 +538,32 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
                                     onPanStart: (_busy || _panMode)
                                         ? null
                                         : (d) => setState(() {
-                                            _anchor = _point(
+                                            final pt = _point(
                                               d.localPosition,
                                               size,
                                             );
-                                            _rect = Rect.fromPoints(
-                                              _anchor!,
-                                              _anchor!,
-                                            );
+                                            _anchor = pt;
+                                            _rect = _stripMode
+                                                ? _buildStripRect(pt, pt)
+                                                : Rect.fromPoints(pt, pt);
                                           }),
                                     onPanUpdate: (_busy || _panMode)
                                         ? null
                                         : (d) => setState(() {
                                             if (_anchor != null) {
-                                              _rect = Rect.fromPoints(
-                                                _anchor!,
-                                                _point(d.localPosition, size),
+                                              final pt = _point(
+                                                d.localPosition,
+                                                size,
                                               );
+                                              _rect = _stripMode
+                                                  ? _buildStripRect(
+                                                      _anchor!,
+                                                      pt,
+                                                    )
+                                                  : Rect.fromPoints(
+                                                      _anchor!,
+                                                      pt,
+                                                    );
                                             }
                                           }),
                                     child: Stack(
@@ -425,7 +574,7 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
                                           fit: BoxFit.fill,
                                           gaplessPlayback: true,
                                         ),
-                                        if (r != null)
+                                        if (r != null) ...[
                                           Positioned.fromRect(
                                             rect: Rect.fromLTRB(
                                               r.left * size.width,
@@ -447,6 +596,69 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
                                               ),
                                             ),
                                           ),
+                                          // Top resize handle
+                                          Positioned(
+                                            left: r.left * size.width,
+                                            width: (r.width * size.width)
+                                                .clamp(44.0, size.width),
+                                            top: (r.top * size.height - 14)
+                                                .clamp(0.0, size.height - 28),
+                                            height: 28,
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onVerticalDragUpdate: _busy
+                                                  ? null
+                                                  : (d) => _resizeRectVertical(
+                                                        isTop: true,
+                                                        deltaNorm: d.delta.dy /
+                                                            size.height,
+                                                      ),
+                                              child: Center(
+                                                child: Container(
+                                                  width: 44,
+                                                  height: 6,
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.blue,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            3),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          // Bottom resize handle
+                                          Positioned(
+                                            left: r.left * size.width,
+                                            width: (r.width * size.width)
+                                                .clamp(44.0, size.width),
+                                            top: (r.bottom * size.height - 14)
+                                                .clamp(0.0, size.height - 28),
+                                            height: 28,
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onVerticalDragUpdate: _busy
+                                                  ? null
+                                                  : (d) => _resizeRectVertical(
+                                                        isTop: false,
+                                                        deltaNorm: d.delta.dy /
+                                                            size.height,
+                                                      ),
+                                              child: Center(
+                                                child: Container(
+                                                  width: 44,
+                                                  height: 6,
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.blue,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            3),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   );
@@ -460,21 +672,39 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
             ),
             Padding(
               padding: const EdgeInsets.all(12),
-              child: FilledButton(
-                onPressed:
-                    !_busy &&
-                        _rect != null &&
-                        _rect!.width >= .01 &&
-                        _rect!.height >= .01
-                    ? _extract
-                    : null,
-                child: _busy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(tr('استخراج متن', 'Extract text')),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: (!_busy && _preview != null)
+                          ? _extractFullPage
+                          : null,
+                      icon: const Icon(Icons.select_all_rounded),
+                      label: Text(
+                        tr('استخراج کل صفحه', 'Extract full page'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed:
+                          !_busy &&
+                              _rect != null &&
+                              _rect!.width >= .01 &&
+                              _rect!.height >= .01
+                          ? _extract
+                          : null,
+                      child: _busy
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(tr('استخراج متن', 'Extract text')),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

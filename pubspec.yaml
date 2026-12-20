@@ -1,4 +1,4 @@
-﻿name: dastresa_mobile
+name: dastresa_mobile
 description: "Dastresa Mobile — a calm, accessible PDF reader with Persian Neural TTS."
 publish_to: "none"
 version: 0.1.0+1
@@ -39,6 +39,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
@@ -57,6 +58,19 @@ flutter:
           weight: 500
         - asset: assets/fonts/Vazirmatn-Bold.ttf
           weight: 700
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/logo.png"
+  adaptive_icon_background: "#020617"
+  adaptive_icon_foreground: "assets/images/logo.png"
+  remove_alpha_ios: true
+  web:
+    generate: true
+    image_path: "assets/images/logo.png"
+    background_color: "#020617"
+    theme_color: "#020617"
 
 
 
