@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -11,6 +11,7 @@ import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:tesseract_ocr/ocr_engine_config.dart';
 
 import '../../core/models/app_settings.dart';
+import '../highlight/highlight_card_sheet.dart';
 
 class RegionQuote {
   const RegionQuote(this.path, this.page, this.rect, this.text);
@@ -265,8 +266,17 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
         ],
       ),
     );
+    final controllerText = controller.text.trim();
     controller.dispose();
-    if (saved == true && mounted) Navigator.pop(context);
+    if (saved == true && mounted) {
+      await showHighlightCardSheet(
+        context: context,
+        initialText: controllerText,
+        documentTitle: widget.path.split(Platform.pathSeparator).last,
+        pageNumber: widget.page,
+      );
+      if (mounted) Navigator.pop(context);
+    }
   }
 
   Offset _point(Offset p, Size size) => Offset(
@@ -390,3 +400,4 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
     );
   }
 }
+

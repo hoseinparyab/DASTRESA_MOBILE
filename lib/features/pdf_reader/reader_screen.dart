@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -560,6 +560,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final quotes = await RegionQuoteStore.load(widget.path);
     if (!mounted) return;
     final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
+    bool shareQuote = false;
     final selected = await showModalBottomSheet<RegionQuote>(
       context: context,
       showDragHandle: true,
@@ -586,6 +587,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       ? 'صفحه ${toPersianDigits("${quote.page}")}'
                       : 'Page ${quote.page}',
                 ),
+                trailing: IconButton(
+                  tooltip: fa ? 'ساخت و اشتراک تصویر' : 'Create and share image',
+                  icon: const Icon(Icons.share_rounded),
+                  onPressed: () {
+                    shareQuote = true;
+                    Navigator.pop(ctx, quote);
+                  },
+                ),
                 onTap: () => Navigator.pop(ctx, quote),
               ),
           ],
@@ -593,7 +602,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       ),
     );
     if (selected != null && mounted) {
-      await _openRegionOcr(selected.page, rect: selected.rect);
+      if (shareQuote) {
+        await showHighlightCardSheet(
+          context: context,
+          initialText: selected.text,
+          documentTitle: widget.title,
+          pageNumber: selected.page,
+        );
+      } else {
+        await _openRegionOcr(selected.page, rect: selected.rect);
+      }
     }
   }
 
@@ -1352,3 +1370,4 @@ String _normalizeTextSlice(
   }
   return repairExtractedPersianText(slice).trim();
 }
+
