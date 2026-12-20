@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../core/widgets/dastresa_loading.dart';
 import '../../app/providers.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/contracts/speech_engine.dart';
@@ -16,6 +17,7 @@ import '../../core/utils/persian_text.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../summary/summary_sheet.dart';
 import 'reading_ruler.dart';
+import 'page_text_detection.dart';
 import 'region_ocr.dart';
 import 'reflow_view.dart';
 
@@ -71,6 +73,89 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   String? _lastNotice;
   double _rulerFraction = 0.32;
   SpeechState _speech = const SpeechState();
+  final Map<int, PageTextKind> _pageKinds = {};
+  final Set<int> _dismissedHints = {};
+  final Set<int> _checkingKinds = {};
+
+  Future<void> _inspectPage(int number) async {
+    final document = _document;
+    if (document == null ||
+        number < 1 ||
+        number > document.pages.length ||
+        _pageKinds.containsKey(number) ||
+        !_checkingKinds.add(number)) {
+      return;
+    }
+    PageTextKind kind;
+    try {
+      kind = await inspectPageText(document.pages[number - 1]);
+    } catch (_) {
+      kind = PageTextKind.uncertain;
+    }
+    if (!mounted || !identical(document, _document)) return;
+    setState(() {
+      _checkingKinds.remove(number);
+      _pageKinds[number] = kind;
+    });
+  }
+
+  Widget _pageHint(bool fa) {
+    final kind = _pageKinds[_page]!;
+    final message = switch (kind) {
+      PageTextKind.text =>
+        fa
+            ? 'متن این صفحه قابل انتخاب است.'
+            : 'Text on this page can be selected.',
+      PageTextKind.image =>
+        fa
+            ? 'این صفحه احتمالاً تصویری است. برای انتخاب متن از استخراج استفاده کنید.'
+            : 'This page appears to be an image. Extract text to select a quote.',
+      PageTextKind.mixed =>
+        fa
+            ? 'این صفحه متن و تصویر دارد. متن را انتخاب کنید یا از تصویر استخراج کنید.'
+            : 'This page contains text and images. Select text or extract from an image.',
+      PageTextKind.uncertain =>
+        fa
+            ? 'وضعیت متن این صفحه مشخص نیست. انتخاب متن یا استخراج را امتحان کنید.'
+            : 'Text availability is unclear. Try selection or extraction.',
+    };
+    return Material(
+      elevation: 2,
+      borderRadius: BorderRadius.circular(12),
+      color: Theme.of(context).colorScheme.surface,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(
+          start: 12,
+          end: 4,
+          top: 4,
+          bottom: 4,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(message)),
+                IconButton(
+                  tooltip: fa ? 'بستن راهنما' : 'Dismiss hint',
+                  onPressed: () => setState(() => _dismissedHints.add(_page)),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            if (kind != PageTextKind.text)
+              TextButton.icon(
+                onPressed: () => _openRegionOcr(_page),
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: Text(
+                  fa ? 'استخراج متن از این بخش' : 'Extract text from this area',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -111,6 +196,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         _pageCount = document.pages.length;
         _page = widget.initialPage.clamp(1, _pageCount);
         _loading = false;
+        _pageKinds.clear();
+        _dismissedHints.clear();
+        _checkingKinds.clear();
         _pageTexts.clear();
         _rawPageTexts.clear();
         _extracting.clear();
@@ -118,6 +206,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       if (previous != null && !identical(previous, document)) {
         previous.dispose();
       }
+      unawaited(_inspectPage(_page));
       _rememberPosition(immediate: true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _jumpToPage(_page, announce: false);
@@ -153,6 +242,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       if (!_advancing) _autoContinue = false;
     });
     _rememberPosition();
+    unawaited(_inspectPage(number));
     if (_reflow) _ensurePageText(number);
   }
 
@@ -216,6 +306,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
     if (!mounted) return;
     setState(() => _page = target);
+    unawaited(_inspectPage(target));
     _rememberPosition();
     if (_reflow) await _ensurePageText(target);
     if (announce && mounted) {
@@ -588,7 +679,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       : 'Page ${quote.page}',
                 ),
                 trailing: IconButton(
-                  tooltip: fa ? 'ساخت و اشتراک تصویر' : 'Create and share image',
+                  tooltip: fa
+                      ? 'ساخت و اشتراک تصویر'
+                      : 'Create and share image',
                   icon: const Icon(Icons.share_rounded),
                   onPressed: () {
                     shareQuote = true;
@@ -841,16 +934,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     AppStrings strings,
   ) {
     if (_loading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(strings['reader_loading']),
-          ],
-        ),
-      );
+      return DastresaLoading(label: strings['reader_loading']);
     }
 
     if (_error != null) {
@@ -894,6 +978,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               ? _buildReflow(settings, palette, strings)
               : _buildPdf(settings, palette),
         ),
+        if (_chromeVisible &&
+            !_reflow &&
+            _pageKinds.containsKey(_page) &&
+            !_dismissedHints.contains(_page))
+          Positioned(
+            top: 8,
+            left: 12,
+            right: 12,
+            child: _pageHint(settings.isRtl),
+          ),
         if (settings.showReadingRuler)
           Positioned.fill(
             child: ReadingRulerOverlay(
@@ -1370,4 +1464,3 @@ String _normalizeTextSlice(
   }
   return repairExtractedPersianText(slice).trim();
 }
-

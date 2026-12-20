@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -11,6 +11,7 @@ import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:tesseract_ocr/ocr_engine_config.dart';
 
 import '../../core/models/app_settings.dart';
+import '../../core/widgets/dastresa_loading.dart';
 import '../highlight/highlight_card_sheet.dart';
 
 class RegionQuote {
@@ -129,8 +130,36 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
   Uint8List? _preview;
   Rect? _rect;
   Offset? _anchor;
+  final TransformationController _zoomController = TransformationController();
+  Size _viewport = Size.zero;
+  bool _panMode = false;
   bool _busy = false;
   bool _failed = false;
+  @override
+  void dispose() {
+    _zoomController.dispose();
+    super.dispose();
+  }
+
+  void _zoomBy(double factor) {
+    final current = _zoomController.value;
+    final oldScale = current.getMaxScaleOnAxis();
+    final scale = (oldScale * factor).clamp(1.0, 4.0);
+    final ratio = scale / oldScale;
+    final center = _viewport.center(Offset.zero);
+    final tx = (center.dx - (center.dx - current.storage[12]) * ratio).clamp(
+      _viewport.width * (1 - scale),
+      0.0,
+    );
+    final ty = (center.dy - (center.dy - current.storage[13]) * ratio).clamp(
+      _viewport.height * (1 - scale),
+      0.0,
+    );
+    _zoomController.value = Matrix4.diagonal3Values(scale, scale, 1)
+      ..setEntry(0, 3, tx)
+      ..setEntry(1, 3, ty);
+  }
+
   bool get _fa => widget.language == AppLanguage.fa;
   String tr(String fa, String en) => _fa ? fa : en;
 
@@ -144,7 +173,7 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
   Future<void> _load() async {
     try {
       final page = widget.document.pages[widget.page - 1];
-      final scale = 1000 / page.width;
+      final scale = 1800 / page.width;
       final image = await page.render(
         fullWidth: page.width * scale,
         fullHeight: page.height * scale,
@@ -302,77 +331,131 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
                 tr('دور متن کادر بکشید.', 'Draw a box around the text.'),
               ),
             ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: tr('کوچک‌نمایی', 'Zoom out'),
+                  onPressed: _busy ? null : () => _zoomBy(0.8),
+                  icon: const Icon(Icons.zoom_out),
+                ),
+                IconButton(
+                  tooltip: tr('بزرگ‌نمایی', 'Zoom in'),
+                  onPressed: _busy ? null : () => _zoomBy(1.25),
+                  icon: const Icon(Icons.zoom_in),
+                ),
+                IconButton(
+                  tooltip: tr('بازنشانی زوم', 'Reset zoom'),
+                  onPressed: _busy
+                      ? null
+                      : () => _zoomController.value = Matrix4.identity(),
+                  icon: const Icon(Icons.fit_screen),
+                ),
+                IconButton.filledTonal(
+                  tooltip: _panMode
+                      ? tr('انتخاب کادر', 'Select area')
+                      : tr('جابه‌جایی تصویر', 'Move image'),
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _panMode = !_panMode),
+                  icon: Icon(_panMode ? Icons.crop : Icons.pan_tool_outlined),
+                ),
+              ],
+            ),
             Expanded(
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: page.width / page.height,
-                  child: _failed
-                      ? Text(
-                          tr('نمایش صفحه ناموفق بود', 'Page rendering failed'),
-                        )
-                      : _preview == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : LayoutBuilder(
-                          builder: (context, constraints) {
-                            final size = constraints.biggest;
-                            final r = _rect;
-                            return GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onPanStart: _busy
-                                  ? null
-                                  : (d) => setState(() {
-                                      _anchor = _point(d.localPosition, size);
-                                      _rect = Rect.fromPoints(
-                                        _anchor!,
-                                        _anchor!,
-                                      );
-                                    }),
-                              onPanUpdate: _busy
-                                  ? null
-                                  : (d) => setState(() {
-                                      if (_anchor != null) {
-                                        _rect = Rect.fromPoints(
-                                          _anchor!,
-                                          _point(d.localPosition, size),
-                                        );
-                                      }
-                                    }),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Image.memory(
-                                    _preview!,
-                                    fit: BoxFit.fill,
-                                    gaplessPlayback: true,
-                                  ),
-                                  if (r != null)
-                                    Positioned.fromRect(
-                                      rect: Rect.fromLTRB(
-                                        r.left * size.width,
-                                        r.top * size.height,
-                                        r.right * size.width,
-                                        r.bottom * size.height,
-                                      ),
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: Colors.blue.withValues(
-                                              alpha: .18,
+              child: LayoutBuilder(
+                builder: (context, viewport) {
+                  _viewport = viewport.biggest;
+                  return InteractiveViewer(
+                    transformationController: _zoomController,
+                    minScale: 1,
+                    maxScale: 4,
+                    panEnabled: _panMode && !_busy,
+                    scaleEnabled: _panMode && !_busy,
+                    child: Center(
+                      child: AspectRatio(
+                        aspectRatio: page.width / page.height,
+                        child: _failed
+                            ? Text(
+                                tr(
+                                  'نمایش صفحه ناموفق بود',
+                                  'Page rendering failed',
+                                ),
+                              )
+                            : _preview == null
+                            ? DastresaLoading(
+                                label: tr(
+                                  'در حال آماده‌سازی صفحه',
+                                  'Preparing page',
+                                ),
+                              )
+                            : LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final size = constraints.biggest;
+                                  final r = _rect;
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPanStart: (_busy || _panMode)
+                                        ? null
+                                        : (d) => setState(() {
+                                            _anchor = _point(
+                                              d.localPosition,
+                                              size,
+                                            );
+                                            _rect = Rect.fromPoints(
+                                              _anchor!,
+                                              _anchor!,
+                                            );
+                                          }),
+                                    onPanUpdate: (_busy || _panMode)
+                                        ? null
+                                        : (d) => setState(() {
+                                            if (_anchor != null) {
+                                              _rect = Rect.fromPoints(
+                                                _anchor!,
+                                                _point(d.localPosition, size),
+                                              );
+                                            }
+                                          }),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.memory(
+                                          _preview!,
+                                          fit: BoxFit.fill,
+                                          gaplessPlayback: true,
+                                        ),
+                                        if (r != null)
+                                          Positioned.fromRect(
+                                            rect: Rect.fromLTRB(
+                                              r.left * size.width,
+                                              r.top * size.height,
+                                              r.right * size.width,
+                                              r.bottom * size.height,
                                             ),
-                                            border: Border.all(
-                                              color: Colors.blue,
-                                              width: 2,
+                                            child: IgnorePointer(
+                                              child: DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  color: Colors.blue.withValues(
+                                                    alpha: .18,
+                                                  ),
+                                                  border: Border.all(
+                                                    color: Colors.blue,
+                                                    width: 2,
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ),
+                                      ],
                                     ),
-                                ],
+                                  );
+                                },
                               ),
-                            );
-                          },
-                        ),
-                ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
             Padding(
@@ -400,4 +483,3 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
     );
   }
 }
-

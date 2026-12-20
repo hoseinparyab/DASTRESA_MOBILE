@@ -10,6 +10,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/localization/app_strings.dart';
+import '../../core/utils/solar_date.dart';
 import '../../app/providers.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
@@ -57,17 +58,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _initShareSheet() {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     try {
-      _shareSubscription =
-          ReceiveSharingIntent.instance.getMediaStream().listen(
-        _handleSharedFiles,
-        onError: (_) {},
-      );
-      ReceiveSharingIntent.instance.getInitialMedia().then((files) {
-        if (files.isNotEmpty) {
-          _handleSharedFiles(files);
-          ReceiveSharingIntent.instance.reset();
-        }
-      }).catchError((_) {});
+      _shareSubscription = ReceiveSharingIntent.instance
+          .getMediaStream()
+          .listen(_handleSharedFiles, onError: (_) {});
+      ReceiveSharingIntent.instance
+          .getInitialMedia()
+          .then((files) {
+            if (files.isNotEmpty) {
+              _handleSharedFiles(files);
+              ReceiveSharingIntent.instance.reset();
+            }
+          })
+          .catchError((_) {});
     } catch (_) {
       // Ignore on unsupported hosts or tests.
     }
@@ -76,13 +78,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _handleSharedFiles(List<SharedMediaFile> files) async {
     if (!mounted || files.isEmpty) return;
     final pdf = files.cast<SharedMediaFile?>().firstWhere(
-          (f) =>
-              f != null &&
-              (f.path.toLowerCase().endsWith('.pdf') ||
-                  f.mimeType == 'application/pdf' ||
-                  f.type == SharedMediaType.file),
-          orElse: () => null,
-        );
+      (f) =>
+          f != null &&
+          (f.path.toLowerCase().endsWith('.pdf') ||
+              f.mimeType == 'application/pdf' ||
+              f.type == SharedMediaType.file),
+      orElse: () => null,
+    );
     if (pdf == null || pdf.path.isEmpty) return;
     await _openDocument(pdf.path);
   }
@@ -116,11 +118,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _showMessage('${context.strings['home_file_opened']} $name');
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(
-          path: path,
-          title: name,
-          initialPage: initialPage,
-        ),
+        builder: (_) =>
+            ReaderScreen(path: path, title: name, initialPage: initialPage),
       ),
     );
     if (mounted) setState(() {});
@@ -169,63 +168,63 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-              TextField(
-                controller: nameController,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: strings['home_contact_name'],
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                  labelText: strings['home_contact_phone'],
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  if (!kIsWeb &&
-                      pickedPhotoPath != null &&
-                      File(pickedPhotoPath!).existsSync())
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 12),
-                      child: CircleAvatar(
-                        radius: 22,
-                        backgroundImage: FileImage(File(pickedPhotoPath!)),
-                      ),
-                    ),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final files = await FilePicker.pickFiles(
-                          type: FileType.image,
-                        );
-                        final path = files.isEmpty ? null : files.first.path;
-                        if (path != null && path.isNotEmpty) {
-                          setDialogState(() => pickedPhotoPath = path);
-                        }
-                      },
-                      icon: const Icon(Icons.photo_camera_back_rounded),
-                      label: Text(
-                        strings['home_contact_photo'],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                TextField(
+                  controller: nameController,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: strings['home_contact_name'],
                   ),
-                  if (pickedPhotoPath != null)
-                    IconButton(
-                      tooltip: strings['home_contact_photo_clear'],
-                      onPressed: () =>
-                          setDialogState(() => pickedPhotoPath = null),
-                      icon: const Icon(Icons.close_rounded),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['home_contact_phone'],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (!kIsWeb &&
+                        pickedPhotoPath != null &&
+                        File(pickedPhotoPath!).existsSync())
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 12),
+                        child: CircleAvatar(
+                          radius: 22,
+                          backgroundImage: FileImage(File(pickedPhotoPath!)),
+                        ),
+                      ),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final files = await FilePicker.pickFiles(
+                            type: FileType.image,
+                          );
+                          final path = files.isEmpty ? null : files.first.path;
+                          if (path != null && path.isNotEmpty) {
+                            setDialogState(() => pickedPhotoPath = path);
+                          }
+                        },
+                        icon: const Icon(Icons.photo_camera_back_rounded),
+                        label: Text(
+                          strings['home_contact_photo'],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
-                ],
-              ),
+                    if (pickedPhotoPath != null)
+                      IconButton(
+                        tooltip: strings['home_contact_photo_clear'],
+                        onPressed: () =>
+                            setDialogState(() => pickedPhotoPath = null),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -270,7 +269,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       await ref.read(settingsControllerProvider.notifier).addContact(contact);
       if (mounted) {
-        _showMessage('${context.strings['home_contact_added']} ${contact.name}');
+        _showMessage(
+          '${context.strings['home_contact_added']} ${contact.name}',
+        );
       }
     }
   }
@@ -363,8 +364,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recent = query.isEmpty
         ? allRecent
         : allRecent
-            .where((doc) => doc.title.toLowerCase().contains(query))
-            .toList();
+              .where((doc) => doc.title.toLowerCase().contains(query))
+              .toList();
     final controller = ref.read(settingsControllerProvider.notifier);
     final profileBadge = Container(
       constraints: const BoxConstraints(maxWidth: 220),
@@ -404,19 +405,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         icon: Icons.zoom_in_rounded,
         title: strings['home_magnifier'],
         subtitle: strings['home_magnifier_hint'],
-        onTap: widget.onOpenMagnifier ??
+        onTap:
+            widget.onOpenMagnifier ??
             () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const MagnifierScreen(),
-                  ),
-                ),
+              MaterialPageRoute<void>(builder: (_) => const MagnifierScreen()),
+            ),
       ),
       _HubActionCard(
         icon: Icons.tune_rounded,
         title: strings['home_settings'],
         subtitle: strings['home_settings_hint'],
-        onTap: widget.onOpenSettings ??
-            () => openSettingsScreen(context, ref),
+        onTap: widget.onOpenSettings ?? () => openSettingsScreen(context, ref),
       ),
       _HubActionCard(
         icon: Icons.linear_scale_rounded,
@@ -465,10 +464,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               decoration: BoxDecoration(
                 color: theme.colorScheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: theme.dividerColor,
-                  width: 1.2,
-                ),
+                border: Border.all(color: theme.dividerColor, width: 1.2),
               ),
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -525,12 +521,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     },
                   ),
                   const SizedBox(height: 18),
+                  if (fa) ...[
+                    const TodaySolarDate(),
+                    const SizedBox(height: 8),
+                  ],
                   Semantics(
                     header: true,
                     child: Text(
                       strings['home_greeting'],
-                      style: theme.textTheme.headlineMedium
-                          ?.copyWith(fontSize: 25),
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontSize: 25,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -592,8 +593,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 final columns = constraints.maxWidth >= 760
                     ? 4
                     : constraints.maxWidth >= 320
-                        ? 2
-                        : 1;
+                    ? 2
+                    : 1;
                 if (columns == 1) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -607,17 +608,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 }
                 return Column(
                   children: [
-                    for (var start = 0;
-                        start < actions.length;
-                        start += columns) ...[
+                    for (
+                      var start = 0;
+                      start < actions.length;
+                      start += columns
+                    ) ...[
                       if (start > 0) const SizedBox(height: 12),
                       IntrinsicHeight(
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            for (var column = 0;
-                                column < columns;
-                                column++) ...[
+                            for (
+                              var column = 0;
+                              column < columns;
+                              column++
+                            ) ...[
                               if (column > 0) const SizedBox(width: 12),
                               Expanded(
                                 child: start + column < actions.length
@@ -672,10 +677,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           profile.id == 'lowVision'
                               ? Icons.visibility_rounded
                               : profile.id == 'elderly'
-                                  ? Icons.elderly_rounded
-                                  : profile.id == 'focus'
-                                      ? Icons.menu_book_rounded
-                                      : Icons.tune_rounded,
+                              ? Icons.elderly_rounded
+                              : profile.id == 'focus'
+                              ? Icons.menu_book_rounded
+                              : Icons.tune_rounded,
                           size: 22,
                         ),
                         onSelected: (_) async {
@@ -692,11 +697,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                 ];
                 if (constraints.maxWidth >= kCompactBreakpoint) {
-                  return Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: chips,
-                  );
+                  return Wrap(spacing: 10, runSpacing: 10, children: chips);
                 }
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -741,9 +742,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (var index = 0;
-                          index < settings.contacts.length;
-                          index++) ...[
+                      for (
+                        var index = 0;
+                        index < settings.contacts.length;
+                        index++
+                      ) ...[
                         if (index > 0) const SizedBox(width: 12),
                         _ContactCard(
                           contact: settings.contacts[index],
@@ -789,6 +792,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _RecentCard(
                     document: document,
+                    fa: fa,
                     resumeLabel: strings['home_resume'],
                     lastReadLabel: strings['home_last_read'],
                     pageLabel: strings['page'],
@@ -804,8 +808,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.lock_outline_rounded,
-                    size: 18, color: theme.colorScheme.onSurfaceVariant),
+                Icon(
+                  Icons.lock_outline_rounded,
+                  size: 18,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
@@ -871,10 +878,7 @@ class _HubActionCard extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: accent.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: accent,
-                          width: 1.8,
-                        ),
+                        border: Border.all(color: accent, width: 1.8),
                       ),
                       child: Icon(icon, size: 24, color: accent),
                     ),
@@ -940,11 +944,7 @@ class _SectionTitle extends StatelessWidget {
         if (constraints.maxWidth < 420) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              heading,
-              const SizedBox(height: 4),
-              action,
-            ],
+            children: [heading, const SizedBox(height: 4), action],
           );
         }
         return Row(
@@ -996,13 +996,16 @@ class _ContactCard extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 32,
-                    backgroundColor:
-                        theme.colorScheme.primary.withValues(alpha: 0.16),
-                    backgroundImage: contact.photoPath != null &&
+                    backgroundColor: theme.colorScheme.primary.withValues(
+                      alpha: 0.16,
+                    ),
+                    backgroundImage:
+                        contact.photoPath != null &&
                             File(contact.photoPath!).existsSync()
                         ? FileImage(File(contact.photoPath!))
                         : null,
-                    child: contact.photoPath != null &&
+                    child:
+                        contact.photoPath != null &&
                             File(contact.photoPath!).existsSync()
                         ? null
                         : Text(
@@ -1023,8 +1026,11 @@ class _ContactCard extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.call_rounded,
-                          size: 18, color: theme.colorScheme.primary),
+                      Icon(
+                        Icons.call_rounded,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         callLabel,
@@ -1048,6 +1054,7 @@ class _ContactCard extends StatelessWidget {
 class _RecentCard extends StatelessWidget {
   const _RecentCard({
     required this.document,
+    required this.fa,
     required this.resumeLabel,
     required this.lastReadLabel,
     required this.pageLabel,
@@ -1057,6 +1064,7 @@ class _RecentCard extends StatelessWidget {
   });
 
   final RecentDocument document;
+  final bool fa;
   final String resumeLabel;
   final String lastReadLabel;
   final String pageLabel;
@@ -1075,10 +1083,7 @@ class _RecentCard extends StatelessWidget {
         color: theme.colorScheme.primary.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Icon(
-        Icons.menu_book_rounded,
-        color: theme.colorScheme.primary,
-      ),
+      child: Icon(Icons.menu_book_rounded, color: theme.colorScheme.primary),
     );
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1092,7 +1097,7 @@ class _RecentCard extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           '$lastReadLabel: $pageLabel ${document.lastPage} · '
-          '${localizations.formatShortDate(document.lastOpenedAt)}',
+          '${fa ? formatSolarDate(document.lastOpenedAt, compact: true) : localizations.formatShortDate(document.lastOpenedAt)}',
           style: theme.textTheme.bodySmall,
         ),
       ],
@@ -1234,9 +1239,7 @@ class _Notice extends StatelessWidget {
         children: [
           Icon(icon, size: 20, color: theme.colorScheme.primary),
           const SizedBox(width: 8),
-          Expanded(
-            child: Text(text, style: theme.textTheme.bodySmall),
-          ),
+          Expanded(child: Text(text, style: theme.textTheme.bodySmall)),
         ],
       ),
     );

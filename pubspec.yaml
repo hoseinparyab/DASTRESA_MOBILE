@@ -8,6 +8,7 @@ environment:
   flutter: ">=3.50.0"
 
 dependencies:
+  shamsi_date: ^1.1.1
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -56,4 +57,6 @@ flutter:
           weight: 500
         - asset: assets/fonts/Vazirmatn-Bold.ttf
           weight: 700
+
+
 
