@@ -46,6 +46,21 @@ class RegionQuote {
 
 class RegionQuoteStore {
   static const _key = 'dastresa.regionQuotes.v1';
+  static Future<List<RegionQuote>> loadAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List)
+          .map((e) => RegionQuote.fromJson((e as Map).cast<String, dynamic>()))
+          .toList()
+          .reversed
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
   static Future<List<RegionQuote>> load(String path) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);

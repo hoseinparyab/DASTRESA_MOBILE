@@ -13,9 +13,13 @@ import '../../app/theme/app_theme.dart';
 import '../../core/contracts/speech_engine.dart';
 import '../../core/contracts/summary_provider.dart';
 import '../../core/models/app_settings.dart';
+import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../summary/summary_sheet.dart';
+import 'pdf_highlight_ocr.dart';
+import 'pdf_highlight_sheet.dart';
+import 'pdf_highlights.dart';
 import 'reading_ruler.dart';
 import 'page_text_detection.dart';
 import 'region_ocr.dart';
@@ -77,15 +81,40 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final Set<int> _dismissedHints = {};
   final Set<int> _checkingKinds = {};
 
+  String? _documentId;
+  final List<PdfHighlight> _highlights = [];
+  final Map<int, List<PdfHighlight>> _highlightsByPage = {};
+  Color _highlightColor = pdfHighlightDefaultColor;
+
+  // Scanned-page OCR state shared by the current page only.
+  final Map<int, ParsedOcr> _ocrCache = {};
+  final Map<int, Future<ParsedOcr?>> _ocrJobs = {};
+  final Set<int> _ocrFailedPages = {};
+  OcrSelection? _ocrSelection;
+  int _ocrSelectionPage = 0;
+  Offset _ocrDragAccum = Offset.zero;
+  Rect? _ocrDragBaseRect;
+
+  void _rebuildHighlightIndex() {
+    _highlightsByPage.clear();
+    for (final highlight in _highlights) {
+      _highlightsByPage
+          .putIfAbsent(highlight.pageNumber, () => [])
+          .add(highlight);
+    }
+  }
+
   Future<void> _inspectPage(int number) async {
     final document = _document;
-    if (document == null ||
-        number < 1 ||
-        number > document.pages.length ||
-        _pageKinds.containsKey(number) ||
-        !_checkingKinds.add(number)) {
+    if (document == null || number < 1 || number > document.pages.length) {
       return;
     }
+    final known = _pageKinds[number];
+    if (known != null) {
+      _maybeStartPageOcr(number, known);
+      return;
+    }
+    if (!_checkingKinds.add(number)) return;
     PageTextKind kind;
     try {
       kind = await inspectPageText(document.pages[number - 1]);
@@ -97,6 +126,597 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _checkingKinds.remove(number);
       _pageKinds[number] = kind;
     });
+    _maybeStartPageOcr(number, kind);
+  }
+
+  void _maybeStartPageOcr(int page, [PageTextKind? knownKind]) {
+    final kind = knownKind ?? _pageKinds[page];
+    if (!mounted ||
+        _reflow ||
+        page != _page ||
+        (kind != PageTextKind.image && kind != PageTextKind.uncertain) ||
+        _ocrCache.containsKey(page) ||
+        _ocrJobs.containsKey(page) ||
+        _ocrFailedPages.contains(page)) {
+      return;
+    }
+    unawaited(_ensurePageOcr(page));
+  }
+
+  Future<ParsedOcr?> _ensurePageOcr(
+    int page, {
+    Offset? selectAt,
+    bool retry = false,
+  }) async {
+    final document = _document;
+    if (document == null || page < 1 || page > document.pages.length) {
+      return null;
+    }
+    final cached = _ocrCache[page];
+    if (cached != null) {
+      if (selectAt != null) _applyOcrWordSelection(page, selectAt, cached);
+      return cached;
+    }
+    var future = _ocrJobs[page];
+    if (future == null) {
+      if (_ocrFailedPages.contains(page)) {
+        if (!retry) {
+          if (selectAt != null && mounted) {
+            _showMessage(context.strings['pdf_highlight_ocr_failed']);
+          }
+          return null;
+        }
+        _ocrFailedPages.remove(page);
+      }
+      future = _runPageOcr(document, page);
+      _ocrJobs[page] = future;
+      if (mounted) setState(() {});
+    }
+    final parsed = await future;
+    if (selectAt != null &&
+        mounted &&
+        identical(document, _document) &&
+        _page == page) {
+      final ready = parsed ?? _ocrCache[page];
+      if (ready != null) {
+        _applyOcrWordSelection(page, selectAt, ready);
+      } else if (_ocrFailedPages.contains(page)) {
+        _showMessage(context.strings['pdf_highlight_ocr_failed']);
+      }
+    }
+    return parsed;
+  }
+
+  Future<ParsedOcr?> _runPageOcr(PdfDocument document, int page) async {
+    try {
+      final parsed = await extractPageOcr(
+        document.pages[page - 1],
+        shouldContinue: () =>
+            mounted && identical(document, _document) && _page == page,
+      );
+      if (parsed == null || !mounted || !identical(document, _document)) {
+        return null;
+      }
+      _ocrCache[page] = parsed;
+      while (_ocrCache.length > 6) {
+        _ocrCache.remove(_ocrCache.keys.first);
+      }
+      _ocrFailedPages.remove(page);
+      return parsed;
+    } catch (_) {
+      if (mounted && identical(document, _document)) {
+        _ocrFailedPages.add(page);
+      }
+      return null;
+    } finally {
+      if (identical(document, _document)) {
+        _ocrJobs.remove(page);
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  void _applyOcrWordSelection(int page, Offset normalized, ParsedOcr parsed) {
+    if (!mounted || page != _page) return;
+    final word = nearestOcrWord(parsed, normalized);
+    if (word == null) {
+      _showMessage(context.strings['pdf_highlight_ocr_no_word']);
+      return;
+    }
+    setState(() {
+      _ocrSelection = OcrSelection(word.index, word.index);
+      _ocrSelectionPage = page;
+      _ocrDragBaseRect = null;
+      _ocrDragAccum = Offset.zero;
+    });
+  }
+
+  void _clearOcrSelection() {
+    if (_ocrSelection == null && _ocrSelectionPage == 0) return;
+    setState(() {
+      _ocrSelection = null;
+      _ocrSelectionPage = 0;
+      _ocrDragBaseRect = null;
+      _ocrDragAccum = Offset.zero;
+    });
+  }
+
+  (int pageNumber, Offset normalized)? _hitPage(Offset docPosition) {
+    final controller = _pdfController;
+    if (!controller.isReady) return null;
+    final layouts = controller.layout.pageLayouts;
+    for (var i = 0; i < layouts.length; i++) {
+      final rect = layouts[i];
+      if (!rect.contains(docPosition)) continue;
+      return (
+        i + 1,
+        Offset(
+          (docPosition.dx - rect.left) / rect.width,
+          (docPosition.dy - rect.top) / rect.height,
+        ),
+      );
+    }
+    return null;
+  }
+
+  Future<void> _handleOcrLongPress(
+    int page,
+    Offset normalized, {
+    required Offset documentPosition,
+  }) async {
+    var kind = _pageKinds[page];
+    if (kind == null) {
+      unawaited(_inspectPage(page));
+      for (var i = 0; i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        if (!mounted || page != _page) return;
+        kind = _pageKinds[page];
+        if (kind != null) break;
+      }
+    }
+    if (!mounted || page != _page || kind == null) return;
+    if (kind == PageTextKind.text || kind == PageTextKind.mixed) {
+      await _selectTextWordAt(_pdfController, documentPosition);
+      return;
+    }
+    if (kind != PageTextKind.image && kind != PageTextKind.uncertain) return;
+    final hasCache = _ocrCache.containsKey(page);
+    final failed = _ocrFailedPages.contains(page);
+    if (!hasCache) {
+      _showMessage(context.strings['pdf_highlight_ocr_busy']);
+    }
+    await _ensurePageOcr(page, selectAt: normalized, retry: failed);
+  }
+
+  /// pdfrx's long-press selects one text fragment; expand that fragment to
+  /// the whole word so Persian glyph clusters select as words too.
+  Future<void> _selectTextWordAt(
+    PdfViewerController controller,
+    Offset documentPosition,
+  ) async {
+    final delegate = controller.textSelectionDelegate;
+    try {
+      await delegate.selectWord(documentPosition);
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final range = delegate.textSelectionPointRange;
+    if (range == null) return;
+    final pageText = range.start.text;
+    final start = range.start.index;
+    final end = range.end.index + 1;
+    final expanded = nearestWordTextRange(pageText.fullText, start, end);
+    if (expanded.start == start && expanded.end == end) return;
+    try {
+      await delegate.setTextSelectionPointRange(
+        PdfTextSelectionRange.fromPoints(
+          PdfTextSelectionPoint(pageText, expanded.start),
+          PdfTextSelectionPoint(pageText, expanded.end - 1),
+        ),
+      );
+    } catch (_) {
+      // Keep pdfrx's original fragment selection if expansion fails.
+    }
+  }
+
+  bool _onGeneralTap(
+    BuildContext context,
+    PdfViewerController controller,
+    PdfViewerGeneralTapHandlerDetails details,
+  ) {
+    if (_reflow || _document == null) return false;
+    final hit = _hitPage(details.documentPosition);
+    if (hit == null) return false;
+    final pageNumber = hit.$1;
+    final normalized = hit.$2;
+
+    if (details.type == PdfViewerGeneralTapType.tap) {
+      if (_ocrSelection != null) {
+        _clearOcrSelection();
+        return true;
+      }
+      final existing = findPdfHighlightAt(
+        _highlightsByPage[pageNumber] ?? const [],
+        pageNumber,
+        normalized,
+      );
+      if (existing != null) {
+        unawaited(_editPdfHighlight(existing));
+        return true;
+      }
+      return false;
+    }
+
+    if (details.type == PdfViewerGeneralTapType.longPress) {
+      unawaited(
+        _handleOcrLongPress(
+          pageNumber,
+          normalized,
+          documentPosition: details.documentPosition,
+        ),
+      );
+      return true;
+    }
+    return false;
+  }
+
+  void _upsertHighlightInMemory(PdfHighlight highlight) {
+    final index = _highlights.indexWhere((item) => item.id == highlight.id);
+    if (index >= 0) {
+      _highlights[index] = highlight;
+    } else {
+      _highlights.add(highlight);
+    }
+    _rebuildHighlightIndex();
+  }
+
+  Future<void> _loadHighlights(
+    PdfDocument document,
+    String documentId,
+  ) async {
+    List<PdfHighlight> loaded;
+    try {
+      loaded = await PdfHighlightStore.loadForDocument(documentId);
+    } catch (_) {
+      return;
+    }
+    if (!mounted || !identical(document, _document)) return;
+    setState(() {
+      final merged = <String, PdfHighlight>{
+        for (final highlight in loaded) highlight.id: highlight,
+      };
+      // Keep any highlight created while the store was still loading.
+      for (final highlight in _highlights) {
+        merged.putIfAbsent(highlight.id, () => highlight);
+      }
+      _highlights
+        ..clear()
+        ..addAll(merged.values);
+      _rebuildHighlightIndex();
+    });
+  }
+
+  Future<bool> _saveNewHighlight({
+    required int pageNumber,
+    required List<Rect> rects,
+    required String text,
+    required Color color,
+  }) async {
+    final documentId = _documentId;
+    if (documentId == null) return false;
+    final highlight = PdfHighlight(
+      id: createPdfHighlightId(documentId),
+      documentId: documentId,
+      pageNumber: pageNumber,
+      rects: rects,
+      text: text,
+      color: color.toARGB32(),
+      createdAt: DateTime.now(),
+    );
+    try {
+      await PdfHighlightStore.save(highlight);
+    } catch (_) {
+      return false;
+    }
+    if (!mounted) return true;
+    setState(() => _upsertHighlightInMemory(highlight));
+    return true;
+  }
+
+  Future<void> _highlightTextSelection(
+    PdfViewerContextMenuBuilderParams params,
+  ) async {
+    final document = _document;
+    if (document == null) return;
+    final strings = context.strings;
+    final delegate = params.textSelectionDelegate;
+    final ranges = await delegate.getSelectedTextRanges();
+    final rawSelected = await delegate.getSelectedText();
+    params.dismissContextMenu();
+    unawaited(delegate.clearTextSelection());
+    if (!mounted) return;
+
+    final byPage = <int, List<PdfPageTextRange>>{};
+    for (final range in ranges) {
+      if (range.start == range.end) continue;
+      byPage.putIfAbsent(range.pageNumber, () => []).add(range);
+    }
+    final selections = <({int pageNumber, List<Rect> rects, String text})>[];
+    for (final entry in byPage.entries) {
+      final pageNumber = entry.key;
+      if (pageNumber < 1 || pageNumber > document.pages.length) continue;
+      final rects = normalizedLineRectsForRanges(
+        entry.value,
+        document,
+        onlyPage: pageNumber,
+      );
+      if (rects.isEmpty) continue;
+      var text = await _normalizeSelectedRanges(
+        entry.value,
+        document,
+        _rawPageTexts,
+      );
+      if (text.trim().isEmpty) text = rawSelected;
+      if (text.trim().isEmpty) continue;
+      selections.add((pageNumber: pageNumber, rects: rects, text: text.trim()));
+    }
+    if (!mounted) return;
+    if (selections.isEmpty) {
+      _showMessage(strings['pdf_highlight_no_text']);
+      return;
+    }
+
+    final preview = selections.map((item) => item.text).join('\n');
+    final color = await showPdfHighlightColorSheet(
+      context: context,
+      strings: strings,
+      initialColor: _highlightColor,
+      previewText: preview,
+    );
+    if (color == null || !mounted) return;
+
+    var allSaved = true;
+    for (final selection in selections) {
+      final saved = await _saveNewHighlight(
+        pageNumber: selection.pageNumber,
+        rects: selection.rects,
+        text: selection.text,
+        color: color,
+      );
+      if (!saved) allSaved = false;
+    }
+    if (!mounted) return;
+    if (allSaved) {
+      setState(() => _highlightColor = color);
+      _showMessage(strings['pdf_highlight_saved']);
+    } else {
+      _showMessage(strings['pdf_highlight_save_failed']);
+    }
+  }
+
+  Future<void> _editPdfHighlight(PdfHighlight highlight) async {
+    final documentId = _documentId;
+    if (documentId == null) return;
+    final strings = context.strings;
+    final result = await showPdfHighlightEditSheet(
+      context: context,
+      strings: strings,
+      highlight: highlight,
+    );
+    if (result == null || !mounted) return;
+
+    if (result.action == PdfHighlightEditAction.delete) {
+      try {
+        await PdfHighlightStore.delete(documentId, highlight.id);
+      } catch (_) {
+        if (mounted) _showMessage(strings['pdf_highlight_save_failed']);
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _highlights.removeWhere((item) => item.id == highlight.id);
+        _rebuildHighlightIndex();
+      });
+      _showMessage(strings['pdf_highlight_deleted']);
+      return;
+    }
+
+    final color = result.color;
+    if (color == null) return;
+    final updated = highlight.copyWith(color: color.toARGB32());
+    try {
+      await PdfHighlightStore.save(updated);
+    } catch (_) {
+      if (mounted) _showMessage(strings['pdf_highlight_save_failed']);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _upsertHighlightInMemory(updated);
+      _highlightColor = color;
+    });
+    _showMessage(strings['pdf_highlight_updated']);
+  }
+
+  Future<void> _pickOcrHighlightColor() async {
+    final strings = context.strings;
+    final picked = await showCustomPdfHighlightColorDialog(
+      context: context,
+      initialColor: _highlightColor,
+      strings: strings,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _highlightColor = picked);
+  }
+
+  bool _savingOcrSelection = false;
+
+  Future<void> _commitOcrSelection() async {
+    final selection = _ocrSelection;
+    final pageNumber = _ocrSelectionPage;
+    final parsed = _ocrCache[pageNumber];
+    if (selection == null || parsed == null || _savingOcrSelection) return;
+    final data = buildOcrSelection(parsed, selection);
+    if (data.rects.isEmpty || data.text.trim().isEmpty) {
+      _showMessage(context.strings['pdf_highlight_no_text']);
+      return;
+    }
+    final strings = context.strings;
+    final color = _highlightColor;
+    _savingOcrSelection = true;
+    try {
+      final saved = await _saveNewHighlight(
+        pageNumber: pageNumber,
+        rects: data.rects,
+        text: data.text.trim(),
+        color: color,
+      );
+      if (!mounted) return;
+      if (saved) {
+        _clearOcrSelection();
+        _showMessage(strings['pdf_highlight_saved']);
+      } else {
+        _showMessage(strings['pdf_highlight_save_failed']);
+      }
+    } finally {
+      _savingOcrSelection = false;
+    }
+  }
+
+  void _paintPageHighlights(Canvas canvas, Rect pageRect, PdfPage page) {
+    final highlights = _highlightsByPage[page.pageNumber];
+    if (highlights != null) {
+      for (final highlight in highlights) {
+        final paint = Paint()
+          ..color = Color(highlight.color).withValues(
+            alpha: pdfHighlightPaintAlpha,
+          );
+        for (final rect in highlight.rects) {
+          canvas.drawRect(denormalizePdfRect(pageRect, rect), paint);
+        }
+      }
+    }
+    final selection = _ocrSelection;
+    if (selection != null && _ocrSelectionPage == page.pageNumber) {
+      final parsed = _ocrCache[page.pageNumber];
+      if (parsed != null) {
+        final data = buildOcrSelection(parsed, selection);
+        final paint = Paint()
+          ..color = _highlightColor.withValues(
+            alpha: pdfHighlightPaintAlpha * 0.78,
+          );
+        for (final rect in data.rects) {
+          canvas.drawRect(denormalizePdfRect(pageRect, rect), paint);
+        }
+      }
+    }
+  }
+
+  List<Widget> _buildPageOverlays(
+    BuildContext context,
+    Rect pageRect,
+    PdfPage page,
+  ) {
+    final selection = _ocrSelection;
+    if (selection == null || page.pageNumber != _ocrSelectionPage) {
+      return const [];
+    }
+    final parsed = _ocrCache[_ocrSelectionPage];
+    if (parsed == null || parsed.words.isEmpty) return const [];
+    final strings = context.strings;
+    final size = pageRect.size;
+    final widgets = <Widget>[];
+    for (final handle in [
+      (isStart: true, wordIndex: selection.a),
+      (isStart: false, wordIndex: selection.b),
+    ]) {
+      final word = parsed.words[
+          handle.wordIndex.clamp(0, parsed.words.length - 1)];
+      final bounds = word.bounds;
+      final x = ((bounds.left + bounds.right) / 2) * size.width;
+      final y = bounds.bottom * size.height;
+      final isStart = handle.isStart;
+      widgets.add(
+        Positioned(
+          left: x - 20,
+          top: y - 10,
+          width: 40,
+          height: 40,
+          child: Semantics(
+            button: true,
+            label: strings[isStart
+                ? 'pdf_highlight_handle_start'
+                : 'pdf_highlight_handle_end'],
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) {
+                final current = _ocrSelection;
+                if (current == null) {
+                  _ocrDragBaseRect = null;
+                  return;
+                }
+                final index =
+                    (isStart ? current.a : current.b).clamp(0, parsed.words.length - 1);
+                _ocrDragBaseRect = parsed.words[index].bounds;
+                _ocrDragAccum = Offset.zero;
+              },
+              onPanUpdate: (details) {
+                final base = _ocrDragBaseRect;
+                final current = _ocrSelection;
+                if (base == null || current == null) return;
+                _ocrDragAccum += details.delta;
+                final center = Offset(
+                  (base.left + base.right) / 2 + _ocrDragAccum.dx / size.width,
+                  (base.top + base.bottom) / 2 + _ocrDragAccum.dy / size.height,
+                );
+                final word = nearestOcrWord(parsed, center);
+                if (word == null) return;
+                setState(() {
+                  _ocrSelection = isStart
+                      ? OcrSelection(word.index, current.b)
+                      : OcrSelection(current.a, word.index);
+                });
+              },
+              onPanEnd: (_) {
+                _ocrDragBaseRect = null;
+                _ocrDragAccum = Offset.zero;
+              },
+              onPanCancel: () {
+                _ocrDragBaseRect = null;
+                _ocrDragAccum = Offset.zero;
+              },
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: isStart
+                        ? const Color(0xFF00897B)
+                        : const Color(0xFFEF6C00),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black26,
+                        blurRadius: 4,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.drag_indicator_rounded,
+                    size: 20,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return widgets;
   }
 
   Widget _pageHint(bool fa) {
@@ -190,9 +810,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         document.dispose();
         return;
       }
+      // File pickers hand the app a fresh cache copy on each open, so key the
+      // highlight store by the PDF's bytes rather than its temporary path.
+      final documentId = await sha256FileHex(widget.path);
+      if (!mounted) {
+        document.dispose();
+        return;
+      }
       final previous = _document;
       setState(() {
         _document = document;
+        _documentId = documentId;
         _pageCount = document.pages.length;
         _page = widget.initialPage.clamp(1, _pageCount);
         _loading = false;
@@ -202,10 +830,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         _pageTexts.clear();
         _rawPageTexts.clear();
         _extracting.clear();
+        _highlights.clear();
+        _highlightsByPage.clear();
+        _ocrCache.clear();
+        _ocrJobs.clear();
+        _ocrFailedPages.clear();
+        _ocrSelection = null;
+        _ocrSelectionPage = 0;
+        _ocrDragBaseRect = null;
+        _ocrDragAccum = Offset.zero;
       });
       if (previous != null && !identical(previous, document)) {
         previous.dispose();
       }
+      unawaited(_loadHighlights(document, documentId));
       unawaited(_inspectPage(_page));
       _rememberPosition(immediate: true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -240,6 +878,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     setState(() {
       _page = number;
       if (!_advancing) _autoContinue = false;
+      _ocrSelection = null;
+      _ocrSelectionPage = 0;
+      _ocrDragBaseRect = null;
+      _ocrDragAccum = Offset.zero;
     });
     _rememberPosition();
     unawaited(_inspectPage(number));
@@ -305,7 +947,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       // The viewer may not be attached yet; the page text still loads below.
     }
     if (!mounted) return;
-    setState(() => _page = target);
+    setState(() {
+      _page = target;
+      _ocrSelection = null;
+      _ocrSelectionPage = 0;
+      _ocrDragBaseRect = null;
+      _ocrDragAccum = Offset.zero;
+    });
     unawaited(_inspectPage(target));
     _rememberPosition();
     if (_reflow) await _ensurePageText(target);
@@ -1054,6 +1702,37 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               ),
             ),
           ),
+        if (!_reflow &&
+            _ocrSelection != null &&
+            _ocrSelectionPage == _page &&
+            _ocrCache[_ocrSelectionPage] != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Builder(
+                builder: (context) {
+                  final parsed = _ocrCache[_ocrSelectionPage]!;
+                  final preview = buildOcrSelection(
+                    parsed,
+                    _ocrSelection!,
+                  ).text;
+                  return PdfOcrSelectionBar(
+                    strings: strings,
+                    color: _highlightColor,
+                    previewText: preview,
+                    onColorChanged: (color) =>
+                        setState(() => _highlightColor = color),
+                    onCustomColor: _pickOcrHighlightColor,
+                    onSave: () => unawaited(_commitOcrSelection()),
+                    onCancel: _clearOcrSelection,
+                  );
+                },
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -1075,12 +1754,25 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       params: PdfViewerParams(
         backgroundColor: palette.background,
         layoutStrategy: const SequentialPagesLayout(margin: 10),
+        panEnabled: _ocrSelection == null,
+        // Word expansion selects through the public delegate, which does not
+        // pass a pointer kind; keep the mobile context menu automatic.
+        textSelectionParams: const PdfTextSelectionParams(
+          showContextMenuAutomatically: true,
+        ),
+        pagePaintCallbacks: [
+          (canvas, pageRect, page) =>
+              _paintPageHighlights(canvas, pageRect, page),
+        ],
+        onGeneralTap: _onGeneralTap,
+        pageOverlaysBuilder: _buildPageOverlays,
         customizeContextMenuItems: (params, items) {
           if (!params.textSelectionDelegate.hasSelectedText) return;
+          final strings = context.strings;
           items.insert(
             0,
             ContextMenuButtonItem(
-              label: context.strings['highlight_create'],
+              label: strings['highlight_create'],
               onPressed: () async {
                 final ranges = await params.textSelectionDelegate
                     .getSelectedTextRanges();
@@ -1100,13 +1792,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               },
             ),
           );
+          items.insert(
+            0,
+            ContextMenuButtonItem(
+              label: strings['pdf_highlight_action'],
+              onPressed: () => _highlightTextSelection(params),
+            ),
+          );
         },
         onViewerReady: (document, controller) {
-          if (!mounted) return;
+          if (!mounted || !identical(document, _document)) return;
           final target = _page.clamp(1, _pageCount == 0 ? 1 : _pageCount);
-          Future<void>.delayed(const Duration(milliseconds: 120), () {
-            if (mounted) {
-              controller.goToPage(pageNumber: target);
+          Future<void>.delayed(const Duration(milliseconds: 120), () async {
+            if (!mounted ||
+                !identical(document, _document) ||
+                !controller.isReady) {
+              return;
+            }
+            try {
+              await controller.goToPage(pageNumber: target);
+            } catch (_) {
+              // The viewer was detached or replaced while navigating.
             }
           });
         },

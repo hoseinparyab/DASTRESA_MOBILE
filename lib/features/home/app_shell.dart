@@ -9,12 +9,14 @@ import '../../core/widgets/adaptive_content.dart';
 import '../../core/widgets/dastresa_logo.dart';
 import '../magnifier/magnifier_screen.dart';
 import '../settings/settings_screen.dart';
+import 'highlights_tab.dart';
 import 'home_screen.dart';
+import 'library_tab.dart';
 
-/// Adaptive Material 3 shell:
+/// Adaptive Material 3 shell matching the Dastresa Library mockup:
+/// - Wide (`>= 600`): compact persistent start-edge sidebar with
+///   Logo + Hamburger + 4 destinations (Home, Library, Highlights, Settings).
 /// - Compact (`< 600`): bottom NavigationBar + modal NavigationDrawer.
-/// - Medium (`600 – 839`): persistent NavigationRail on the start edge.
-/// - Expanded (`>= 840`): persistent NavigationDrawer on the start edge.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -32,11 +34,17 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Future<void> _selectTab(int next) async {
     if (next == _index) return;
-    if (next == 2) {
+    if (next == 3) {
       final unlocked = await unlockSettingsGate(context, ref);
       if (!unlocked || !mounted) return;
     }
     setState(() => _index = next);
+  }
+
+  void _openMagnifier() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const MagnifierScreen()),
+    );
   }
 
   Widget _buildBody({
@@ -44,53 +52,91 @@ class _AppShellState extends ConsumerState<AppShell> {
     required bool showMenuButton,
   }) {
     final Widget page = switch (_index) {
-      1 => const MagnifierScreen(),
-      2 => SettingsScreen(onOpenMenu: showMenuButton ? _openDrawer : null),
+      1 => LibraryTab(onOpenMenu: showMenuButton ? _openDrawer : null),
+      2 => HighlightsTab(onOpenMenu: showMenuButton ? _openDrawer : null),
+      3 => SettingsScreen(onOpenMenu: showMenuButton ? _openDrawer : null),
       _ => HomeScreen(
-          onOpenMagnifier: () => _selectTab(1),
-          onOpenSettings: () => _selectTab(2),
+          onOpenMagnifier: _openMagnifier,
+          onOpenSettings: () => _selectTab(3),
+          onOpenHighlights: () => _selectTab(2),
           onOpenMenu: showMenuButton ? _openDrawer : null,
         ),
     };
 
-    if (!constrainWidth || _index == 1) return page;
+    if (!constrainWidth) return page;
     return AdaptiveContent(child: page);
   }
 
-  Widget _buildRail(AppStrings strings) {
-    return NavigationRail(
-      selectedIndex: _index,
-      onDestinationSelected: _selectTab,
-      labelType: NavigationRailLabelType.all,
-      leading: const Padding(
-        padding: EdgeInsets.only(top: 8, bottom: 6),
-        child: DastresaLogo(size: 40),
+  Widget _buildSidebar(AppStrings strings) {
+    final theme = Theme.of(context);
+    final items = <({IconData icon, IconData activeIcon, String label})>[
+      (
+        icon: Icons.home_outlined,
+        activeIcon: Icons.home_rounded,
+        label: strings['home_tab'],
       ),
-      destinations: [
-        NavigationRailDestination(
-          icon: const Icon(Icons.home_outlined),
-          selectedIcon: const Icon(Icons.home_rounded),
-          label: Text(strings['home_tab']),
+      (
+        icon: Icons.menu_book_outlined,
+        activeIcon: Icons.menu_book_rounded,
+        label: strings['library_tab'],
+      ),
+      (
+        icon: Icons.bookmark_border_rounded,
+        activeIcon: Icons.bookmark_rounded,
+        label: strings['highlights_tab'],
+      ),
+      (
+        icon: Icons.settings_outlined,
+        activeIcon: Icons.settings_rounded,
+        label: strings['settings'],
+      ),
+    ];
+
+    return Container(
+      width: 96,
+      color: theme.colorScheme.surfaceContainerLowest,
+      child: SafeArea(
+        child: Column(
+          children: [
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const DastresaLogo(size: 36),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      tooltip: strings['reader_menu'],
+                      onPressed: _openDrawer,
+                      icon: const Icon(Icons.menu_rounded, size: 24),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            for (var i = 0; i < items.length; i++) ...[
+              _SidebarDestinationTile(
+                icon: items[i].icon,
+                activeIcon: items[i].activeIcon,
+                label: items[i].label,
+                selected: _index == i,
+                onTap: () => _selectTab(i),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ],
         ),
-        NavigationRailDestination(
-          icon: const Icon(Icons.zoom_in_outlined),
-          selectedIcon: const Icon(Icons.zoom_in_rounded),
-          label: Text(strings['magnifier_tab']),
-        ),
-        NavigationRailDestination(
-          icon: const Icon(Icons.settings_outlined),
-          selectedIcon: const Icon(Icons.settings_rounded),
-          label: Text(strings['settings']),
-        ),
-      ],
+      ),
     );
   }
 
-  Widget _buildDrawer(
-    AppStrings strings,
-    AppSettings settings, {
-    required bool persistent,
-  }) {
+  Widget _buildDrawer(AppStrings strings, AppSettings settings) {
     final theme = Theme.of(context);
     final fa = settings.language == AppLanguage.fa;
     final controller = ref.read(settingsControllerProvider.notifier);
@@ -98,7 +144,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     return NavigationDrawer(
       selectedIndex: _index,
       onDestinationSelected: (index) {
-        if (!persistent) Navigator.of(context).pop();
+        Navigator.of(context).pop();
         _selectTab(index);
       },
       children: [
@@ -106,7 +152,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
           child: Row(
             children: [
-              const DastresaLogo(size: 52),
+              const DastresaLogo(size: 50),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -129,9 +175,14 @@ class _AppShellState extends ConsumerState<AppShell> {
           label: Text(strings['home_tab']),
         ),
         NavigationDrawerDestination(
-          icon: const Icon(Icons.zoom_in_outlined),
-          selectedIcon: const Icon(Icons.zoom_in_rounded),
-          label: Text(strings['magnifier_tab']),
+          icon: const Icon(Icons.menu_book_outlined),
+          selectedIcon: const Icon(Icons.menu_book_rounded),
+          label: Text(strings['library_tab']),
+        ),
+        NavigationDrawerDestination(
+          icon: const Icon(Icons.bookmark_border_rounded),
+          selectedIcon: const Icon(Icons.bookmark_rounded),
+          label: Text(strings['highlights_tab']),
         ),
         NavigationDrawerDestination(
           icon: const Icon(Icons.settings_outlined),
@@ -139,7 +190,26 @@ class _AppShellState extends ConsumerState<AppShell> {
           label: Text(strings['settings']),
         ),
         const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          child: Divider(),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ListTile(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: const Icon(Icons.zoom_in_rounded),
+            title: Text(strings['home_magnifier']),
+            subtitle: Text(strings['home_magnifier_hint']),
+            onTap: () {
+              Navigator.of(context).pop();
+              _openMagnifier();
+            },
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Divider(),
         ),
         Padding(
@@ -198,85 +268,129 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final isCompact = width < kCompactBreakpoint;
-        final isExpanded = width >= kExpandedBreakpoint;
-
-        final page = _buildBody(
-          constrainWidth: !isCompact,
-          showMenuButton: isCompact,
+        final isWide = constraints.maxWidth >= kCompactBreakpoint;
+        final body = _buildBody(
+          constrainWidth: isWide,
+          showMenuButton: !isWide,
         );
 
-        final Widget body;
-        if (isExpanded) {
-          body = Row(
-            children: [
-              SafeArea(
-                child: _buildDrawer(strings, settings, persistent: true),
-              ),
-              VerticalDivider(
-                width: 1,
-                thickness: 1,
-                color: theme.dividerColor,
-              ),
-              Expanded(child: page),
-            ],
+        if (isWide) {
+          return Scaffold(
+            key: _scaffoldKey,
+            drawer: _buildDrawer(strings, settings),
+            body: Row(
+              children: [
+                _buildSidebar(strings),
+                VerticalDivider(width: 1, color: theme.dividerColor),
+                Expanded(child: body),
+              ],
+            ),
           );
-        } else if (!isCompact) {
-          body = Row(
-            children: [
-              SafeArea(child: _buildRail(strings)),
-              VerticalDivider(
-                width: 1,
-                thickness: 1,
-                color: theme.dividerColor,
-              ),
-              Expanded(child: page),
-            ],
-          );
-        } else {
-          body = page;
         }
 
         return Scaffold(
           key: _scaffoldKey,
-          drawer: isCompact
-              ? _buildDrawer(strings, settings, persistent: false)
-              : null,
+          drawer: _buildDrawer(strings, settings),
           body: body,
-          bottomNavigationBar: isCompact
-              ? DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: theme.dividerColor, width: 1),
-                    ),
-                  ),
-                  child: NavigationBar(
-                    selectedIndex: _index,
-                    onDestinationSelected: _selectTab,
-                    labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-                    destinations: [
-                      NavigationDestination(
-                        icon: const Icon(Icons.home_outlined),
-                        selectedIcon: const Icon(Icons.home_rounded),
-                        label: strings['home_tab'],
-                      ),
-                      NavigationDestination(
-                        icon: const Icon(Icons.zoom_in_outlined),
-                        selectedIcon: const Icon(Icons.zoom_in_rounded),
-                        label: strings['magnifier_tab'],
-                      ),
-                      NavigationDestination(
-                        icon: const Icon(Icons.settings_outlined),
-                        selectedIcon: const Icon(Icons.settings_rounded),
-                        label: strings['settings'],
-                      ),
-                    ],
-                  ),
-                )
-              : null,
+          bottomNavigationBar: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: theme.dividerColor, width: 1),
+              ),
+            ),
+            child: NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: _selectTab,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.home_outlined),
+                  selectedIcon: const Icon(Icons.home_rounded),
+                  label: strings['home_tab'],
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.menu_book_outlined),
+                  selectedIcon: const Icon(Icons.menu_book_rounded),
+                  label: strings['library_tab'],
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.bookmark_border_rounded),
+                  selectedIcon: const Icon(Icons.bookmark_rounded),
+                  label: strings['highlights_tab'],
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.settings_outlined),
+                  selectedIcon: const Icon(Icons.settings_rounded),
+                  label: strings['settings'],
+                ),
+              ],
+            ),
+          ),
         );
       },
+    );
+  }
+}
+
+class _SidebarDestinationTile extends StatelessWidget {
+  const _SidebarDestinationTile({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: selected ? accent.withValues(alpha: 0.2) : Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            width: 80,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    selected ? activeIcon : icon,
+                    size: 28,
+                    color: selected ? accent : theme.colorScheme.onSurface,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
