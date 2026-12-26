@@ -67,7 +67,7 @@ List<TextParagraph> buildParagraphs(String input) {
   return paragraphs;
 }
 
-class ReflowView extends StatelessWidget {
+class ReflowView extends StatefulWidget {
   const ReflowView({
     super.key,
     required this.text,
@@ -87,14 +87,43 @@ class ReflowView extends StatelessWidget {
   final double bottomPadding;
   final ValueChanged<String>? onCreateHighlight;
 
-  int? _activeParagraph(List<TextParagraph> paragraphs) {
-    final start = activeChunkStart;
-    if (start == null || paragraphs.isEmpty) return null;
+  @override
+  State<ReflowView> createState() => _ReflowViewState();
+}
+
+class _ReflowViewState extends State<ReflowView> {
+  late List<TextParagraph> _paragraphs;
+  late List<bool> _rtlFlags;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildCache();
+  }
+
+  @override
+  void didUpdateWidget(covariant ReflowView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text != oldWidget.text) {
+      _rebuildCache();
+    }
+  }
+
+  void _rebuildCache() {
+    _paragraphs = buildParagraphs(widget.text);
+    _rtlFlags = [
+      for (final paragraph in _paragraphs) isMostlyRtl(paragraph.text),
+    ];
+  }
+
+  int? _activeParagraph() {
+    final start = widget.activeChunkStart;
+    if (start == null || _paragraphs.isEmpty) return null;
 
     var bestIndex = 0;
     var bestDistance = 1 << 30;
-    for (var index = 0; index < paragraphs.length; index++) {
-      final paragraph = paragraphs[index];
+    for (var index = 0; index < _paragraphs.length; index++) {
+      final paragraph = _paragraphs[index];
       if (start >= paragraph.start && start < paragraph.end) return index;
       final distance = start < paragraph.start
           ? paragraph.start - start
@@ -110,7 +139,9 @@ class ReflowView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
-    final paragraphs = buildParagraphs(text);
+    final settings = widget.settings;
+    final palette = widget.palette;
+    final paragraphs = _paragraphs;
     if (paragraphs.isEmpty) {
       return Center(
         child: Padding(
@@ -137,7 +168,7 @@ class ReflowView extends StatelessWidget {
       );
     }
 
-    final activeIndex = _activeParagraph(paragraphs);
+    final activeIndex = _activeParagraph();
     final bodyStyle = palette.bodyStyle(
       fontScale: settings.fontScale,
       lineHeight: settings.lineHeight,
@@ -149,17 +180,16 @@ class ReflowView extends StatelessWidget {
         child: ListView.builder(
           padding: EdgeInsets.fromLTRB(
             settings.readerMargin,
-            topPadding,
+            widget.topPadding,
             settings.readerMargin,
-            bottomPadding,
+            widget.bottomPadding,
           ),
           itemCount: paragraphs.length,
           itemBuilder: (context, index) {
             final paragraph = paragraphs[index];
             final isActive = index == activeIndex;
-            final rtl = isMostlyRtl(paragraph.text);
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
+            final rtl = _rtlFlags[index];
+            return Container(
               margin: EdgeInsets.only(bottom: settings.paragraphSpacing),
               padding: EdgeInsets.symmetric(
                 horizontal: isActive ? 10 : 0,
@@ -190,7 +220,7 @@ class ReflowView extends StatelessWidget {
                   );
                   final value = editableTextState.textEditingValue;
                   final selection = value.selection;
-                  if (onCreateHighlight != null &&
+                  if (widget.onCreateHighlight != null &&
                       selection.isValid &&
                       !selection.isCollapsed) {
                     final selected = selection.textInside(value.text).trim();
@@ -201,7 +231,7 @@ class ReflowView extends StatelessWidget {
                           label: strings['highlight_create'],
                           onPressed: () {
                             ContextMenuController.removeAny();
-                            onCreateHighlight!(selected);
+                            widget.onCreateHighlight!(selected);
                           },
                         ),
                       );

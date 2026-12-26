@@ -41,12 +41,18 @@ class _StartupAppState extends State<_StartupApp> {
 
   Future<Widget> _initialize() async {
     try {
-      // Keep the initial animation visible briefly while startup runs.
-      final minimum = Future<void>.delayed(const Duration(milliseconds: 800));
-      final prefs = await SharedPreferences.getInstance();
-      final cache = await _createCache();
-      final audioHandler = await _createAudioHandler();
-      await minimum;
+      // Load preferences and cache directory concurrently with no artificial
+      // delay so the first frame renders as soon as storage is ready.
+      final results = await Future.wait<Object>([
+        SharedPreferences.getInstance(),
+        _createCache(),
+      ]);
+      final prefs = results[0] as SharedPreferences;
+      final cache = results[1] as TtsCache;
+      final audioHandler = DastresaAudioHandler();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _bindAudioService(audioHandler);
+      });
       return ProviderScope(
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
@@ -85,10 +91,14 @@ class _StartupAppState extends State<_StartupApp> {
   );
 }
 
-Future<DastresaAudioHandler> _createAudioHandler() async {
+bool _audioServiceBound = false;
+
+Future<void> _bindAudioService(DastresaAudioHandler handler) async {
+  if (_audioServiceBound) return;
+  _audioServiceBound = true;
   try {
-    return await AudioService.init<DastresaAudioHandler>(
-      builder: DastresaAudioHandler.new,
+    await AudioService.init<DastresaAudioHandler>(
+      builder: () => handler,
       config: const AudioServiceConfig(
         androidNotificationChannelId:
             'ir.dastresa.dastresa_mobile.channel.audio',
@@ -97,7 +107,7 @@ Future<DastresaAudioHandler> _createAudioHandler() async {
       ),
     );
   } catch (_) {
-    return DastresaAudioHandler();
+    // Platform media controls may be unavailable on desktop/headless runs.
   }
 }
 

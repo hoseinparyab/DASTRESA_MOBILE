@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -46,6 +47,9 @@ class RegionQuote {
 
 class RegionQuoteStore {
   static const _key = 'dastresa.regionQuotes.v1';
+
+  /// Bumped whenever saved region quotes change so open tabs can refresh.
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static Future<List<RegionQuote>> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
@@ -83,6 +87,7 @@ class RegionQuoteStore {
     if (!await prefs.setString(_key, jsonEncode(list))) {
       throw StateError('Could not save quote');
     }
+    revision.value++;
   }
 }
 

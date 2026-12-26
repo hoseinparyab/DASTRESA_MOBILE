@@ -61,10 +61,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.initState();
     _initShareSheet();
     _loadHighlights();
+    PdfHighlightStore.revision.addListener(_onHighlightsChanged);
+    RegionQuoteStore.revision.addListener(_onHighlightsChanged);
+  }
+
+  void _onHighlightsChanged() {
+    if (!mounted) return;
+    unawaited(_loadHighlights());
   }
 
   @override
   void dispose() {
+    PdfHighlightStore.revision.removeListener(_onHighlightsChanged);
+    RegionQuoteStore.revision.removeListener(_onHighlightsChanged);
     _shareSubscription?.cancel();
     super.dispose();
   }
@@ -77,7 +86,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _titleForDocumentId(String documentId, List<RecentDocument> recents) {
     for (final doc in recents) {
       if (doc.path == documentId || doc.title == documentId) {
-        return doc.title.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+        return doc.title.replaceAll(
+          RegExp(r'\.pdf$', caseSensitive: false),
+          '',
+        );
       }
     }
     if (documentId.contains('/') || documentId.contains('\\')) {
@@ -188,15 +200,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _showMessage('${context.strings['home_file_opened']} $name');
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(
-          path: path,
-          title: name,
-          initialPage: initialPage,
-        ),
+        builder: (_) =>
+            ReaderScreen(path: path, title: name, initialPage: initialPage),
       ),
     );
     if (mounted) {
-      await _loadHighlights();
       setState(() {});
     }
   }
@@ -253,10 +261,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                strings['home_profiles'],
-                style: theme.textTheme.titleLarge,
-              ),
+              Text(strings['home_profiles'], style: theme.textTheme.titleLarge),
               const SizedBox(height: 12),
               for (final profile in AccessibilityProfile.all)
                 ListTile(
@@ -268,10 +273,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     profile.id == 'lowVision'
                         ? Icons.visibility_rounded
                         : profile.id == 'elderly'
-                            ? Icons.elderly_rounded
-                            : profile.id == 'focus'
-                                ? Icons.menu_book_rounded
-                                : Icons.tune_rounded,
+                        ? Icons.elderly_rounded
+                        : profile.id == 'focus'
+                        ? Icons.menu_book_rounded
+                        : Icons.tune_rounded,
                   ),
                   title: Text(profile.label(fa)),
                   subtitle: Text(profile.description(fa)),
@@ -382,9 +387,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recent = settings.recentDocuments;
     final heroDoc = recent.isNotEmpty ? recent.first : null;
     final listDocs = recent.length > 1 ? recent.sublist(1) : recent;
-    final previewHighlights =
-        _highlights.length > 2 ? _highlights.sublist(0, 2) : _highlights;
-    final profileLabel = AccessibilityProfile.byId(settings.profileId).label(fa);
+    final previewHighlights = _highlights.length > 2
+        ? _highlights.sublist(0, 2)
+        : _highlights;
+    final profileLabel = AccessibilityProfile.byId(settings.profileId)
+        .label(fa);
 
     return Scaffold(
       body: SafeArea(
@@ -504,9 +511,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onResume: heroDoc == null
                   ? _openPdf
                   : () => _openDocument(
-                        heroDoc.path,
-                        initialPage: heroDoc.lastPage,
-                      ),
+                      heroDoc.path,
+                      initialPage: heroDoc.lastPage,
+                    ),
             ),
             const SizedBox(height: 28),
 
@@ -707,8 +714,9 @@ class _ContinueReadingCard extends StatelessWidget {
                         color: theme.colorScheme.surface,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.7),
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.7,
+                          ),
                           width: 1.5,
                         ),
                       ),
@@ -776,11 +784,7 @@ class _ContinueReadingCard extends StatelessWidget {
                 if (!isWide) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      info,
-                      const SizedBox(height: 18),
-                      cta,
-                    ],
+                    children: [info, const SizedBox(height: 18), cta],
                   );
                 }
 
@@ -873,8 +877,8 @@ class _HighlightCard extends StatelessWidget {
     final pageNum = fa
         ? toPersianDigits('${item.pageNumber}')
         : '${item.pageNumber}';
-    final softBg = Color.lerp(item.badgeColor, Colors.white, 0.25) ??
-        item.badgeColor;
+    final softBg =
+        Color.lerp(item.badgeColor, Colors.white, 0.25) ?? item.badgeColor;
 
     return Material(
       color: theme.colorScheme.surfaceContainerLow,
