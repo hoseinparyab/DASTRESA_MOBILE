@@ -15,20 +15,28 @@ class DastresaApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsControllerProvider);
+    final localeCode = ref.watch(
+      settingsControllerProvider.select((s) => s.localeCode),
+    );
+    final themeId = ref.watch(
+      settingsControllerProvider.select((s) => s.themeId),
+    );
+    final onboardingComplete = ref.watch(
+      settingsControllerProvider.select((s) => s.onboardingComplete),
+    );
 
     return MaterialApp(
       title: 'Dastresa',
       debugShowCheckedModeBanner: false,
-      locale: Locale(settings.localeCode),
+      locale: Locale(localeCode),
       supportedLocales: const [Locale('fa'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: buildAppTheme(settings.themeId),
-      home: settings.onboardingComplete
+      theme: buildAppTheme(themeId),
+      home: onboardingComplete
           ? const AppShell()
           : const OnboardingScreen(),
     );

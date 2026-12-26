@@ -17,6 +17,14 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) {
+        // AGP 9.3.x lintVital uses JDK 21 APIs (e.g. List.removeLast) that crash on JDK 17.
+        tasks.configureEach {
+            if (name.startsWith("lintVital")) {
+                enabled = false
+            }
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

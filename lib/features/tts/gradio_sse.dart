@@ -1,9 +1,14 @@
 import 'dart:convert';
 
+const int _maxSsePayloadBytes = 2 * 1024 * 1024;
+
 /// Parses a Gradio SSE response and returns the `data: [...]` payload of the
 /// `complete` event. Throws [FormatException] for `error` events or when no
 /// complete event is present.
 List<dynamic> parseGradioSse(String raw) {
+  if (raw.length > _maxSsePayloadBytes) {
+    throw const FormatException('SSE response exceeds size limit');
+  }
   final blocks = raw.split(RegExp(r'\r?\n\r?\n'));
 
   for (final block in blocks) {

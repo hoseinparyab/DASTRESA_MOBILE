@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,9 +63,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final Set<int> _extracting = {};
 
   PdfDocument? _document;
+  PdfDocumentRefDirect? _documentRef;
+  late final SpeechEngine _speechEngine;
   StreamSubscription<SpeechState>? _speechSubscription;
   Timer? _saveTimer;
   Timer? _pageTextTimer;
+  Timer? _inspectTimer;
 
   int _page = 1;
   int _pageCount = 0;
@@ -75,13 +79,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   bool _advancing = false;
   String? _error;
   String? _lastNotice;
-  double _rulerFraction = 0.32;
+  final ValueNotifier<double> _rulerFraction = ValueNotifier<double>(0.32);
   SpeechState _speech = const SpeechState();
   final Map<int, PageTextKind> _pageKinds = {};
   final Set<int> _dismissedHints = {};
   final Set<int> _checkingKinds = {};
 
   String? _documentId;
+  Future<String>? _documentIdFuture;
   final List<PdfHighlight> _highlights = [];
   final Map<int, List<PdfHighlight>> _highlightsByPage = {};
   Color _highlightColor = pdfHighlightDefaultColor;
@@ -104,16 +109,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
   }
 
+  void _scheduleInspectPage(int number) {
+    _inspectTimer?.cancel();
+    if (_reflow || _pageKinds.containsKey(number)) return;
+    _inspectTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted || _reflow || number != _page) return;
+      unawaited(_inspectPage(number));
+    });
+  }
+
   Future<void> _inspectPage(int number) async {
     final document = _document;
     if (document == null || number < 1 || number > document.pages.length) {
       return;
     }
-    final known = _pageKinds[number];
-    if (known != null) {
-      _maybeStartPageOcr(number, known);
-      return;
-    }
+    if (_pageKinds.containsKey(number)) return;
     if (!_checkingKinds.add(number)) return;
     PageTextKind kind;
     try {
@@ -126,21 +136,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _checkingKinds.remove(number);
       _pageKinds[number] = kind;
     });
-    _maybeStartPageOcr(number, kind);
-  }
-
-  void _maybeStartPageOcr(int page, [PageTextKind? knownKind]) {
-    final kind = knownKind ?? _pageKinds[page];
-    if (!mounted ||
-        _reflow ||
-        page != _page ||
-        (kind != PageTextKind.image && kind != PageTextKind.uncertain) ||
-        _ocrCache.containsKey(page) ||
-        _ocrJobs.containsKey(page) ||
-        _ocrFailedPages.contains(page)) {
-      return;
-    }
-    unawaited(_ensurePageOcr(page));
   }
 
   Future<ParsedOcr?> _ensurePageOcr(
@@ -371,10 +366,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _rebuildHighlightIndex();
   }
 
-  Future<void> _loadHighlights(
-    PdfDocument document,
-    String documentId,
-  ) async {
+  Future<void> _loadHighlights(PdfDocument document, String documentId) async {
     List<PdfHighlight> loaded;
     try {
       loaded = await PdfHighlightStore.loadForDocument(documentId);
@@ -397,13 +389,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     });
   }
 
+  Future<String?> _resolveDocumentId() async {
+    if (_documentId != null) return _documentId;
+    final future = _documentIdFuture;
+    if (future == null) return null;
+    try {
+      final resolved = await future;
+      if (mounted &&
+          _documentId == null &&
+          identical(_documentIdFuture, future)) {
+        _documentId = resolved;
+      }
+      return resolved;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> _saveNewHighlight({
     required int pageNumber,
     required List<Rect> rects,
     required String text,
     required Color color,
   }) async {
-    final documentId = _documentId;
+    final documentId = await _resolveDocumentId();
     if (documentId == null) return false;
     final highlight = PdfHighlight(
       id: createPdfHighlightId(documentId),
@@ -496,8 +505,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 
   Future<void> _editPdfHighlight(PdfHighlight highlight) async {
-    final documentId = _documentId;
-    if (documentId == null) return;
+    final documentId = await _resolveDocumentId();
+    if (documentId == null || !mounted) return;
     final strings = context.strings;
     final result = await showPdfHighlightEditSheet(
       context: context,
@@ -589,9 +598,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     if (highlights != null) {
       for (final highlight in highlights) {
         final paint = Paint()
-          ..color = Color(highlight.color).withValues(
-            alpha: pdfHighlightPaintAlpha,
-          );
+          ..color = Color(highlight.color)
+              .withValues(alpha: pdfHighlightPaintAlpha);
         for (final rect in highlight.rects) {
           canvas.drawRect(denormalizePdfRect(pageRect, rect), paint);
         }
@@ -631,8 +639,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       (isStart: true, wordIndex: selection.a),
       (isStart: false, wordIndex: selection.b),
     ]) {
-      final word = parsed.words[
-          handle.wordIndex.clamp(0, parsed.words.length - 1)];
+      final word =
+          parsed.words[handle.wordIndex.clamp(0, parsed.words.length - 1)];
       final bounds = word.bounds;
       final x = ((bounds.left + bounds.right) / 2) * size.width;
       final y = bounds.bottom * size.height;
@@ -645,9 +653,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           height: 40,
           child: Semantics(
             button: true,
-            label: strings[isStart
-                ? 'pdf_highlight_handle_start'
-                : 'pdf_highlight_handle_end'],
+            label:
+                strings[isStart
+                    ? 'pdf_highlight_handle_start'
+                    : 'pdf_highlight_handle_end'],
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onPanStart: (_) {
@@ -656,8 +665,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   _ocrDragBaseRect = null;
                   return;
                 }
-                final index =
-                    (isStart ? current.a : current.b).clamp(0, parsed.words.length - 1);
+                final index = (isStart ? current.a : current.b).clamp(
+                  0,
+                  parsed.words.length - 1,
+                );
                 _ocrDragBaseRect = parsed.words[index].bounds;
                 _ocrDragAccum = Offset.zero;
               },
@@ -783,9 +794,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _page = widget.initialPage < 1 ? 1 : widget.initialPage;
     _pdfController.addListener(_handleViewerPageChanged);
 
-    final engine = ref.read(speechEngineProvider);
-    _speech = engine.state;
-    _speechSubscription = engine.states.listen(_handleSpeechState);
+    _speechEngine = ref.read(speechEngineProvider);
+    _speech = _speechEngine.state;
+    _speechSubscription = _speechEngine.states.listen(_handleSpeechState);
 
     _openDocument();
   }
@@ -812,15 +823,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       }
       // File pickers hand the app a fresh cache copy on each open, so key the
       // highlight store by the PDF's bytes rather than its temporary path.
-      final documentId = await sha256FileHex(widget.path);
-      if (!mounted) {
-        document.dispose();
-        return;
-      }
+      final idFuture = compute(sha256FileHex, widget.path);
       final previous = _document;
+      final documentRef = PdfDocumentRefDirect(document, autoDispose: false);
       setState(() {
         _document = document;
-        _documentId = documentId;
+        _documentRef = documentRef;
+        _documentId = null;
+        _documentIdFuture = idFuture;
         _pageCount = document.pages.length;
         _page = widget.initialPage.clamp(1, _pageCount);
         _loading = false;
@@ -843,8 +853,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       if (previous != null && !identical(previous, document)) {
         previous.dispose();
       }
-      unawaited(_loadHighlights(document, documentId));
-      unawaited(_inspectPage(_page));
+      unawaited(_initHighlights(document, idFuture));
+      _scheduleInspectPage(_page);
       _rememberPosition(immediate: true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _jumpToPage(_page, announce: false);
@@ -858,14 +868,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
   }
 
+  Future<void> _initHighlights(
+    PdfDocument document,
+    Future<String> idFuture,
+  ) async {
+    try {
+      final documentId = await idFuture;
+      if (!mounted || !identical(document, _document)) return;
+      _documentId = documentId;
+      await _loadHighlights(document, documentId);
+    } catch (_) {
+      // Leave highlights unavailable if the document hash could not be read.
+    }
+  }
+
   @override
   void dispose() {
     _saveTimer?.cancel();
     _pageTextTimer?.cancel();
+    _inspectTimer?.cancel();
+    _rulerFraction.dispose();
     _speechSubscription?.cancel();
     _pdfController.removeListener(_handleViewerPageChanged);
     _document?.dispose();
-    ref.read(speechEngineProvider).stop();
+    _speechEngine.stop();
     super.dispose();
   }
 
@@ -884,14 +910,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _ocrDragAccum = Offset.zero;
     });
     _rememberPosition();
-    unawaited(_inspectPage(number));
+    _scheduleInspectPage(number);
     if (_reflow) _ensurePageText(number);
   }
 
   void _handleSpeechState(SpeechState next) {
     if (!mounted) return;
     final wasBusy = _speech.isBusy;
-    setState(() => _speech = next);
+    final chromeChanged =
+        _speech.isBusy != next.isBusy ||
+        _speech.isPaused != next.isPaused ||
+        _speech.message != next.message ||
+        _speech.error != next.error;
+    if (_reflow || chromeChanged) {
+      setState(() => _speech = next);
+    } else {
+      _speech = next;
+    }
 
     if (next.message != null && next.message != _lastNotice) {
       _lastNotice = next.message;
@@ -954,7 +989,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _ocrDragBaseRect = null;
       _ocrDragAccum = Offset.zero;
     });
-    unawaited(_inspectPage(target));
+    _scheduleInspectPage(target);
     _rememberPosition();
     if (_reflow) await _ensurePageText(target);
     if (announce && mounted) {
@@ -1638,11 +1673,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           ),
         if (settings.showReadingRuler)
           Positioned.fill(
-            child: ReadingRulerOverlay(
-              fraction: _rulerFraction,
-              heightFraction: settings.rulerHeightFraction,
-              onChanged: (value) => setState(() => _rulerFraction = value),
-              color: palette.isDark ? Colors.black : Colors.black87,
+            child: RepaintBoundary(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _rulerFraction,
+                builder: (context, fraction, _) => ReadingRulerOverlay(
+                  fraction: fraction,
+                  heightFraction: settings.rulerHeightFraction,
+                  onChanged: (value) => _rulerFraction.value = value,
+                  color: palette.isDark ? Colors.black : Colors.black87,
+                ),
+              ),
             ),
           ),
         if (!_chromeVisible && _pageCount > 1)
@@ -1749,7 +1789,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     }
 
     Widget viewer = PdfViewer(
-      PdfDocumentRefDirect(document, autoDispose: false),
+      _documentRef ?? PdfDocumentRefDirect(document, autoDispose: false),
       controller: _pdfController,
       params: PdfViewerParams(
         backgroundColor: palette.background,
@@ -1831,7 +1871,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         child: viewer,
       );
     }
-    return viewer;
+    return RepaintBoundary(child: viewer);
   }
 
   Widget _buildReflow(

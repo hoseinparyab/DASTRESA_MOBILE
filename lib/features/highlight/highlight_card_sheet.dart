@@ -243,6 +243,19 @@ class _HighlightCardSheetState extends State<HighlightCardSheet> {
         );
       } else {
         final tempDir = await getTemporaryDirectory();
+        final cutoff = DateTime.now().subtract(const Duration(minutes: 10));
+        await for (final entity in tempDir.list()) {
+          if (entity is File &&
+              entity.path.split(Platform.pathSeparator).last.startsWith('dastresa-quote-') &&
+              entity.path.endsWith('.png')) {
+            try {
+              final stat = await entity.stat();
+              if (stat.modified.isBefore(cutoff)) {
+                await entity.delete();
+              }
+            } catch (_) {}
+          }
+        }
         final path =
             '${tempDir.path}${Platform.pathSeparator}dastresa-quote-${DateTime.now().millisecondsSinceEpoch}.png';
         final outFile = File(path);

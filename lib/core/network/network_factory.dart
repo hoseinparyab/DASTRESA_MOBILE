@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// Dio configured with a cookie jar for the cookie-based Gradio session.
 class NetworkFactory {
@@ -17,24 +14,16 @@ class NetworkFactory {
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 25),
         sendTimeout: const Duration(seconds: 25),
-        followRedirects: true,
-        maxRedirects: 5,
+        followRedirects: false,
+        maxRedirects: 0,
         headers: const {'Accept': 'application/json'},
       ),
     );
 
     if (!kIsWeb) {
-      final directory = await getApplicationSupportDirectory();
-      final cookieDir =
-          Directory('${directory.path}${Platform.pathSeparator}cookies');
-      if (!cookieDir.existsSync()) {
-        await cookieDir.create(recursive: true);
-      }
-      final jar = PersistCookieJar(
-        ignoreExpires: false,
-        storage: FileStorage(cookieDir.path),
-      );
-      dio.interceptors.add(CookieManager(jar));
+      // Keep session cookies in memory only so credentials/tokens are never
+      // written to plaintext files on disk.
+      dio.interceptors.add(CookieManager(CookieJar()));
     }
     return dio;
   }

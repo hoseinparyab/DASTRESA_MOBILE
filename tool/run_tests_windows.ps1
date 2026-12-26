@@ -41,7 +41,7 @@ try {
     $text = [IO.File]::ReadAllText($hook)
     if (-not $text.Contains("targetOS == OS.windows")) {
         $needle = "await build(args, (input, output) async {"
-        $replacement = $needle + "`n    if (input.config.code.targetOS == OS.windows) return; // test-only gate skip"
+        $replacement = $needle + "`n    if (!input.config.buildCodeAssets || input.config.code.targetOS == OS.windows) return; // test-only gate skip"
         $text = $text.Replace($needle, $replacement)
         [IO.File]::WriteAllText($hook, $text, (New-Object Text.UTF8Encoding($false)))
     }

@@ -114,6 +114,9 @@ String createPdfHighlightId(String documentId) {
 class PdfHighlightStore {
   static const keyPrefix = 'dastresa.pdfHighlights.v1.';
 
+  /// Bumped whenever stored highlights change so open tabs can refresh lazily.
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
   static String storageKey(String documentId) => '$keyPrefix$documentId';
 
   static Future<List<PdfHighlight>> loadAll() async {
@@ -183,6 +186,7 @@ class PdfHighlightStore {
       jsonEncode([for (final item in list) item.toJson()]),
     );
     if (!ok) throw StateError('Could not save PDF highlight');
+    revision.value++;
   }
 
   static Future<void> delete(String documentId, String highlightId) async {
@@ -194,6 +198,7 @@ class PdfHighlightStore {
       jsonEncode([for (final item in list) item.toJson()]),
     );
     if (!ok) throw StateError('Could not delete PDF highlight');
+    revision.value++;
   }
 }
 

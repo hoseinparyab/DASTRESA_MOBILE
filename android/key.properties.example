@@ -1,0 +1,7 @@
+# Copy this template to `android/key.properties` (which is gitignored) and
+# provide your dedicated Android release keystore credentials.
+# Never commit `key.properties` or any `.jks` / `.keystore` file to git.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=dastresa
+storeFile=dastresa-release.jks

@@ -46,6 +46,9 @@ class RegionQuote {
 
 class RegionQuoteStore {
   static const _key = 'dastresa.regionQuotes.v1';
+
+  /// Bumped whenever saved region quotes change so open tabs can refresh.
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static Future<List<RegionQuote>> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
@@ -83,6 +86,7 @@ class RegionQuoteStore {
     if (!await prefs.setString(_key, jsonEncode(list))) {
       throw StateError('Could not save quote');
     }
+    revision.value++;
   }
 }
 

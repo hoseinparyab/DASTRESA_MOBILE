@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../config/app_config.dart';
@@ -16,8 +18,37 @@ class SecureConfigStore {
   static const _summaryBaseUrlKey = 'summary.baseUrl';
   static const _summaryApiKey = 'summary.apiKey';
   static const _settingsPinHashKey = 'settings.pinHash';
+  static const _settingsPinSaltKey = 'settings.pinSalt';
+  static const _pinFailedAttemptsKey = 'settings.pinFailedAttempts';
+  static const _pinLockedUntilKey = 'settings.pinLockedUntilMs';
+  static const int _pinHashRounds = 5000;
+  static const int maxPinAttempts = 5;
+  static const Duration pinLockoutDuration = Duration(seconds: 30);
 
   final FlutterSecureStorage _storage;
+
+  String _generateSalt() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  String _hashPinWithSalt(String pin, String salt) {
+    var digest = sha256Hex('$salt:$pin');
+    for (var i = 1; i < _pinHashRounds; i++) {
+      digest = sha256Hex('$salt:$digest:$i');
+    }
+    return digest;
+  }
+
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
 
   Future<AppSecrets> load() async {
     final results = await Future.wait([
@@ -74,16 +105,76 @@ class SecureConfigStore {
 
   Future<void> setSettingsPin(String pin) async {
     if (pin.isEmpty) {
-      await _storage.delete(key: _settingsPinHashKey);
+      await Future.wait([
+        _storage.delete(key: _settingsPinHashKey),
+        _storage.delete(key: _settingsPinSaltKey),
+      ]);
     } else {
-      await _storage.write(key: _settingsPinHashKey, value: sha256Hex(pin));
+      final salt = _generateSalt();
+      final hash = _hashPinWithSalt(pin, salt);
+      await Future.wait([
+        _storage.write(key: _settingsPinSaltKey, value: salt),
+        _storage.write(key: _settingsPinHashKey, value: hash),
+      ]);
     }
   }
 
   Future<bool> verifySettingsPin(String pin) async {
     final stored = await _storage.read(key: _settingsPinHashKey);
     if (stored == null || stored.isEmpty) return true;
-    return stored == sha256Hex(pin);
+
+    final salt = await _storage.read(key: _settingsPinSaltKey);
+    if (salt == null || salt.isEmpty) {
+      // One-time transparent upgrade from legacy unsalted SHA-256 hash.
+      if (_constantTimeEquals(stored, sha256Hex(pin))) {
+        await setSettingsPin(pin);
+        return true;
+      }
+      return false;
+    }
+
+    return _constantTimeEquals(stored, _hashPinWithSalt(pin, salt));
+  }
+
+  Future<int> getPinLockoutRemainingSeconds() async {
+    final raw = await _storage.read(key: _pinLockedUntilKey);
+    final ms = int.tryParse(raw ?? '');
+    if (ms == null) return 0;
+    final until = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    if (!now.isBefore(until)) {
+      await _storage.delete(key: _pinLockedUntilKey);
+      return 0;
+    }
+    return until.difference(now).inSeconds + 1;
+  }
+
+  Future<void> resetPinLockout() async {
+    await Future.wait([
+      _storage.delete(key: _pinFailedAttemptsKey),
+      _storage.delete(key: _pinLockedUntilKey),
+    ]);
+  }
+
+  Future<int> recordFailedPinAttempt() async {
+    final raw = await _storage.read(key: _pinFailedAttemptsKey);
+    final attempts = (int.tryParse(raw ?? '') ?? 0) + 1;
+    if (attempts >= maxPinAttempts) {
+      final until = DateTime.now().add(pinLockoutDuration);
+      await Future.wait([
+        _storage.delete(key: _pinFailedAttemptsKey),
+        _storage.write(
+          key: _pinLockedUntilKey,
+          value: until.millisecondsSinceEpoch.toString(),
+        ),
+      ]);
+      return pinLockoutDuration.inSeconds;
+    }
+    await _storage.write(
+      key: _pinFailedAttemptsKey,
+      value: attempts.toString(),
+    );
+    return 0;
   }
 
   Future<bool> hasSettingsPin() async {

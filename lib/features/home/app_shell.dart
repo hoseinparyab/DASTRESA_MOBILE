@@ -26,6 +26,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final Set<int> _mountedTabs = {0};
   int _index = 0;
 
   void _openDrawer() {
@@ -38,7 +39,10 @@ class _AppShellState extends ConsumerState<AppShell> {
       final unlocked = await unlockSettingsGate(context, ref);
       if (!unlocked || !mounted) return;
     }
-    setState(() => _index = next);
+    setState(() {
+      _index = next;
+      if (next < 3) _mountedTabs.add(next);
+    });
   }
 
   void _openMagnifier() {
@@ -51,20 +55,30 @@ class _AppShellState extends ConsumerState<AppShell> {
     required bool constrainWidth,
     required bool showMenuButton,
   }) {
-    final Widget page = switch (_index) {
-      1 => LibraryTab(onOpenMenu: showMenuButton ? _openDrawer : null),
-      2 => HighlightsTab(onOpenMenu: showMenuButton ? _openDrawer : null),
-      3 => SettingsScreen(onOpenMenu: showMenuButton ? _openDrawer : null),
-      _ => HomeScreen(
+    final menuCallback = showMenuButton ? _openDrawer : null;
+    final Widget stack = IndexedStack(
+      index: _index,
+      children: [
+        HomeScreen(
           onOpenMagnifier: _openMagnifier,
           onOpenSettings: () => _selectTab(3),
           onOpenHighlights: () => _selectTab(2),
-          onOpenMenu: showMenuButton ? _openDrawer : null,
+          onOpenMenu: menuCallback,
         ),
-    };
+        _mountedTabs.contains(1)
+            ? LibraryTab(onOpenMenu: menuCallback)
+            : const SizedBox.shrink(),
+        _mountedTabs.contains(2)
+            ? HighlightsTab(onOpenMenu: menuCallback)
+            : const SizedBox.shrink(),
+        _index == 3
+            ? SettingsScreen(onOpenMenu: menuCallback)
+            : const SizedBox.shrink(),
+      ],
+    );
 
-    if (!constrainWidth) return page;
-    return AdaptiveContent(child: page);
+    if (!constrainWidth) return stack;
+    return AdaptiveContent(child: stack);
   }
 
   Widget _buildSidebar(AppStrings strings) {
@@ -263,8 +277,14 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
-    final settings = ref.watch(settingsControllerProvider);
+    ref.watch(settingsControllerProvider.select((s) => s.language));
     final theme = Theme.of(context);
+    final drawer = Consumer(
+      builder: (context, ref, _) => _buildDrawer(
+        strings,
+        ref.watch(settingsControllerProvider),
+      ),
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -277,7 +297,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (isWide) {
           return Scaffold(
             key: _scaffoldKey,
-            drawer: _buildDrawer(strings, settings),
+            drawer: drawer,
             body: Row(
               children: [
                 _buildSidebar(strings),
@@ -290,7 +310,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
         return Scaffold(
           key: _scaffoldKey,
-          drawer: _buildDrawer(strings, settings),
+          drawer: drawer,
           body: body,
           bottomNavigationBar: DecoratedBox(
             decoration: BoxDecoration(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -40,6 +42,20 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
   void initState() {
     super.initState();
     _load();
+    PdfHighlightStore.revision.addListener(_onStorageChanged);
+    RegionQuoteStore.revision.addListener(_onStorageChanged);
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    PdfHighlightStore.revision.removeListener(_onStorageChanged);
+    RegionQuoteStore.revision.removeListener(_onStorageChanged);
+    super.dispose();
   }
 
   String _cleanTitle(String raw) {
@@ -109,39 +125,45 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(
+          child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
-            children: [
-              Row(
-                children: [
-                  if (widget.onOpenMenu != null) ...[
-                    IconButton.filledTonal(
-                      tooltip: strings['reader_menu'],
-                      onPressed: widget.onOpenMenu,
-                      icon: const Icon(Icons.menu_rounded),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Text(
-                      strings['home_my_highlights'],
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
+            itemCount: (_loading || _items.isEmpty) ? 2 : _items.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: Row(
+                    children: [
+                      if (widget.onOpenMenu != null) ...[
+                        IconButton.filledTonal(
+                          tooltip: strings['reader_menu'],
+                          onPressed: widget.onOpenMenu,
+                          icon: const Icon(Icons.menu_rounded),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Text(
+                          strings['home_my_highlights'],
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              if (_loading)
-                const Center(
+                );
+              }
+              if (_loading) {
+                return const Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
                     child: CircularProgressIndicator(),
                   ),
-                )
-              else if (_items.isEmpty)
-                Container(
+                );
+              }
+              if (_items.isEmpty) {
+                return Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
                     color: theme.colorScheme.surfaceContainerLow,
@@ -159,95 +181,97 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
                       Expanded(
                         child: Text(
                           strings['home_no_highlights'],
-                          style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            height: 1.6,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                )
-              else
-                for (final item in _items) ...[
-                  Material(
-                    color: theme.colorScheme.surfaceContainerLow,
+                );
+              }
+              final item = _items[index - 1];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Material(
+                  color: theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
                     borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => showHighlightCardSheet(
-                        context: context,
-                        initialText: item.text,
-                        documentTitle: item.title,
-                        pageNumber: item.page,
+                    onTap: () => showHighlightCardSheet(
+                      context: context,
+                      initialText: item.text,
+                      documentTitle: item.title,
+                      pageNumber: item.page,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 16,
                       ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 16,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: theme.dividerColor,
+                          width: 1.1,
                         ),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: theme.dividerColor,
-                            width: 1.1,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Color.lerp(
-                                            item.color,
-                                            Colors.white,
-                                            0.25,
-                                          ) ??
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Color.lerp(
                                           item.color,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      item.text,
-                                      style: const TextStyle(
-                                        fontFamily: 'Vazirmatn',
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF0F172A),
-                                        height: 1.5,
-                                      ),
+                                          Colors.white,
+                                          0.25,
+                                        ) ??
+                                        item.color,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    item.text,
+                                    style: const TextStyle(
+                                      fontFamily: 'Vazirmatn',
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0F172A),
+                                      height: 1.5,
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '${item.title}  •  ${strings['page']} ${fa ? toPersianDigits('${item.page}') : '${item.page}'}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color:
-                                          theme.colorScheme.onSurfaceVariant,
-                                    ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '${item.title}  •  ${strings['page']} ${fa ? toPersianDigits('${item.page}') : '${item.page}'}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 14),
-                            Icon(
-                              Icons.bookmark_border_rounded,
-                              size: 26,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 14),
+                          Icon(
+                            Icons.bookmark_border_rounded,
+                            size: 26,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                ],
-            ],
+                ),
+              );
+            },
           ),
         ),
       ),

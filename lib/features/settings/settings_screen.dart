@@ -10,6 +10,7 @@ import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_secrets.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/platform/launcher_service.dart';
+import '../../core/platform/screen_security_service.dart';
 import '../../core/settings/secure_config_store.dart';
 import '../../core/widgets/adaptive_content.dart';
 import 'pin_field.dart';
@@ -34,9 +35,8 @@ Future<void> openSettingsScreen(BuildContext context, WidgetRef ref) async {
   final unlocked = await unlockSettingsGate(context, ref);
   if (!unlocked || !context.mounted) return;
 
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-  );
+  await Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
 }
 
 class _PinGateDialog extends StatefulWidget {
@@ -54,12 +54,31 @@ class _PinGateDialogState extends State<_PinGateDialog> {
   bool _checking = false;
 
   @override
+  void initState() {
+    super.initState();
+    ScreenSecurityService.acquire();
+  }
+
+  @override
   void dispose() {
+    ScreenSecurityService.release();
     _controller.dispose();
     super.dispose();
   }
 
   Future<void> _verify() async {
+    final remaining = await widget.store.getPinLockoutRemainingSeconds();
+    if (!mounted) return;
+    if (remaining > 0) {
+      final fa = Localizations.localeOf(context).languageCode != 'en';
+      setState(() {
+        _error = fa
+            ? 'تعداد تلاش بیش از حد است. $remaining ثانیه صبر کنید.'
+            : 'Too many attempts. Wait $remaining seconds.';
+      });
+      return;
+    }
+
     final pin = _controller.text.trim();
     if (pin.length != 4) return;
     setState(() => _checking = true);
@@ -67,9 +86,21 @@ class _PinGateDialogState extends State<_PinGateDialog> {
     if (!mounted) return;
     setState(() => _checking = false);
     if (valid) {
-      Navigator.pop(context, true);
+      await widget.store.resetPinLockout();
+      if (mounted) Navigator.pop(context, true);
     } else {
-      setState(() => _error = context.strings['settings_pin_wrong']);
+      final lockSeconds = await widget.store.recordFailedPinAttempt();
+      if (!mounted) return;
+      if (lockSeconds > 0) {
+        final fa = Localizations.localeOf(context).languageCode != 'en';
+        setState(() {
+          _error = fa
+              ? 'تعداد تلاش بیش از حد است. $lockSeconds ثانیه صبر کنید.'
+              : 'Too many attempts. Wait $lockSeconds seconds.';
+        });
+      } else {
+        setState(() => _error = context.strings['settings_pin_wrong']);
+      }
       _controller.clear();
     }
   }
@@ -84,29 +115,29 @@ class _PinGateDialogState extends State<_PinGateDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          Text(strings['lock_body']),
-          const SizedBox(height: 18),
-          PinField(
-            label: strings['settings_enter_pin'],
-            controller: _controller,
-            autofocus: true,
-            onSubmitted: (_) => _verify(),
-            onChanged: (_) {
-              if (_error != null) setState(() => _error = null);
-            },
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontWeight: FontWeight.w600,
-              ),
+            Text(strings['lock_body']),
+            const SizedBox(height: 18),
+            PinField(
+              label: strings['settings_enter_pin'],
+              controller: _controller,
+              autofocus: true,
+              onSubmitted: (_) => _verify(),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ],
-        ],
-      ),
+        ),
       ),
       actions: [
         TextButton(
@@ -146,6 +177,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   AppSecrets? _secrets;
   bool _showPassword = false;
+  bool _showSummaryKey = false;
   bool _savingTts = false;
   bool _testingTts = false;
   bool _savingSummary = false;
@@ -156,6 +188,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    ScreenSecurityService.acquire();
     _load();
   }
 
@@ -181,12 +214,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   void dispose() {
+    ScreenSecurityService.release();
     _baseUrlController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
     _summaryUrlController.dispose();
     _summaryKeyController.dispose();
     super.dispose();
+  }
+
+  bool _isValidHttpsUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    return uri != null &&
+        uri.scheme.toLowerCase() == 'https' &&
+        uri.host.isNotEmpty;
   }
 
   void _showMessage(String message) {
@@ -205,9 +246,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _showMessage(strings['settings_tts_missing']);
       return;
     }
+    if (!_isValidHttpsUrl(baseUrl)) {
+      _showMessage(
+        Localizations.localeOf(context).languageCode == 'en'
+            ? 'Server URL must start with https://'
+            : 'نشانی سرور باید با https:// شروع شود.',
+      );
+      return;
+    }
     setState(() => _savingTts = true);
     try {
-      await ref.read(secureConfigStoreProvider).saveTtsCredentials(
+      await ref
+          .read(secureConfigStoreProvider)
+          .saveTtsCredentials(
             TtsCredentials(
               baseUrl: baseUrl,
               username: username,
@@ -229,9 +280,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _showMessage(strings['settings_tts_missing']);
       return;
     }
+    if (!_isValidHttpsUrl(baseUrl)) {
+      _showMessage(
+        Localizations.localeOf(context).languageCode == 'en'
+            ? 'Server URL must start with https://'
+            : 'نشانی سرور باید با https:// شروع شود.',
+      );
+      return;
+    }
     setState(() => _testingTts = true);
     try {
-      await ref.read(secureConfigStoreProvider).saveTtsCredentials(
+      await ref
+          .read(secureConfigStoreProvider)
+          .saveTtsCredentials(
             TtsCredentials(
               baseUrl: baseUrl,
               username: username,
@@ -249,11 +310,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _saveSummary() async {
     final strings = context.strings;
+    final summaryUrl = _summaryUrlController.text.trim();
+    final apiKey = _summaryKeyController.text.trim();
+    if (summaryUrl.isNotEmpty && !_isValidHttpsUrl(summaryUrl)) {
+      _showMessage(
+        Localizations.localeOf(context).languageCode == 'en'
+            ? 'Summary URL must start with https://'
+            : 'نشانی سرویس خلاصه باید با https:// شروع شود.',
+      );
+      return;
+    }
+    if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(apiKey)) {
+      _showMessage(strings['error']);
+      return;
+    }
     setState(() => _savingSummary = true);
     try {
-      await ref.read(secureConfigStoreProvider).saveSummaryConfig(
-            baseUrl: _summaryUrlController.text.trim(),
-            apiKey: _summaryKeyController.text.trim(),
+      await ref
+          .read(secureConfigStoreProvider)
+          .saveSummaryConfig(
+            baseUrl: summaryUrl,
+            apiKey: apiKey,
           );
       _showMessage(strings['saved']);
     } finally {
@@ -376,402 +453,428 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: const Icon(Icons.close_rounded),
               )
             : (widget.onOpenMenu != null
-                ? IconButton(
-                    onPressed: widget.onOpenMenu,
-                    tooltip: strings['reader_menu'],
-                    icon: const Icon(Icons.menu_rounded),
-                  )
-                : null),
+                  ? IconButton(
+                      onPressed: widget.onOpenMenu,
+                      tooltip: strings['reader_menu'],
+                      icon: const Icon(Icons.menu_rounded),
+                    )
+                  : null),
       ),
       body: _secrets == null
           ? const Center(child: CircularProgressIndicator())
           : AdaptiveContent(
               child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
-              children: [
-                _Section(
-                  title: strings['settings_profiles'],
-                  icon: Icons.accessibility_new_rounded,
-                  children: [
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        for (final profile in AccessibilityProfile.all)
-                          ChoiceChip(
-                            label: Text(profile.label(fa)),
-                            selected: settings.profileId == profile.id,
-                            onSelected: (_) => controller.applyProfile(
-                              profile.id,
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
+                children: [
+                  _Section(
+                    title: strings['settings_profiles'],
+                    icon: Icons.accessibility_new_rounded,
+                    children: [
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final profile in AccessibilityProfile.all)
+                            ChoiceChip(
+                              label: Text(profile.label(fa)),
+                              selected: settings.profileId == profile.id,
+                              onSelected: (_) =>
+                                  controller.applyProfile(profile.id),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        AccessibilityProfile.byId(settings.profileId)
+                            .description(fa),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  _Section(
+                    title: strings['settings_appearance'],
+                    icon: Icons.format_size_rounded,
+                    children: [
+                      Text(
+                        strings['settings_theme'],
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final id in ReaderThemeId.values)
+                            ChoiceChip(
+                              label: Text(_themeLabel(strings, id)),
+                              selected: settings.themeId == id,
+                              onSelected: (_) => controller.setTheme(id),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _PreviewText(settings: settings, palette: palette),
+                      const SizedBox(height: 18),
+                      _SliderTile(
+                        label: strings['settings_font_size'],
+                        value: settings.fontScale,
+                        min: 1.0,
+                        max: 2.6,
+                        divisions: 32,
+                        valueLabel: '${(settings.fontScale * 100).round()}%',
+                        onChanged: (value) =>
+                            controller.setReaderTypography(fontScale: value),
+                      ),
+                      _SliderTile(
+                        label: strings['settings_line_height'],
+                        value: settings.lineHeight,
+                        min: 1.3,
+                        max: 2.6,
+                        divisions: 26,
+                        valueLabel: settings.lineHeight.toStringAsFixed(1),
+                        onChanged: (value) =>
+                            controller.setReaderTypography(lineHeight: value),
+                      ),
+                      _SliderTile(
+                        label: strings['settings_paragraph_spacing'],
+                        value: settings.paragraphSpacing,
+                        min: 0,
+                        max: 44,
+                        divisions: 22,
+                        valueLabel: settings.paragraphSpacing
+                            .round()
+                            .toString(),
+                        onChanged: (value) => controller.setReaderTypography(
+                          paragraphSpacing: value,
+                        ),
+                      ),
+                      _SliderTile(
+                        label: strings['settings_margin'],
+                        value: settings.readerMargin,
+                        min: 8,
+                        max: 48,
+                        divisions: 20,
+                        valueLabel: settings.readerMargin.round().toString(),
+                        onChanged: (value) =>
+                            controller.setReaderTypography(readerMargin: value),
+                      ),
+                    ],
+                  ),
+                  _Section(
+                    title: strings['settings_reading_tools'],
+                    icon: Icons.linear_scale_rounded,
+                    children: [
+                      _SwitchTile(
+                        title: strings['settings_ruler'],
+                        value: settings.showReadingRuler,
+                        onChanged: (_) => controller.toggleRuler(),
+                      ),
+                      _SwitchTile(
+                        title: strings['settings_invert_pdf'],
+                        value: settings.invertPdf,
+                        onChanged: (_) => controller.toggleInvertPdf(),
+                      ),
+                      _SwitchTile(
+                        title: strings['settings_contrast_pdf'],
+                        value: settings.highContrastPdf,
+                        onChanged: (_) => controller.toggleHighContrastPdf(),
+                      ),
+                      _SwitchTile(
+                        title: strings['settings_auto_advance'],
+                        value: settings.autoAdvancePages,
+                        onChanged: (value) => controller.patch(
+                          (s) => s.copyWith(autoAdvancePages: value),
+                        ),
+                      ),
+                      _SwitchTile(
+                        title: strings['settings_tts_preload'],
+                        value: settings.ttsPreload,
+                        onChanged: (value) => controller.patch(
+                          (s) => s.copyWith(ttsPreload: value),
+                        ),
+                      ),
+                    ],
+                  ),
+                  _Section(
+                    title: strings['settings_tts'],
+                    icon: Icons.record_voice_over_rounded,
+                    children: [
+                      Text(
+                        strings['settings_tts_desc'],
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _baseUrlController,
+                        keyboardType: TextInputType.url,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        enableIMEPersonalizedLearning: false,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: strings['settings_base_url'],
+                          hintText: 'https://tts.example.com',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _usernameController,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        enableIMEPersonalizedLearning: false,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: strings['settings_username'],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: !_showPassword,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        enableIMEPersonalizedLearning: false,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: strings['settings_password'],
+                          suffixIcon: IconButton(
+                            onPressed: () =>
+                                setState(() => _showPassword = !_showPassword),
+                            tooltip: _showPassword
+                                ? strings['settings_hide_password']
+                                : strings['settings_show_password'],
+                            icon: Icon(
+                              _showPassword
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      AccessibilityProfile.byId(settings.profileId)
-                          .description(fa),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_appearance'],
-                  icon: Icons.format_size_rounded,
-                  children: [
-                    Text(
-                      strings['settings_theme'],
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        for (final id in ReaderThemeId.values)
-                          ChoiceChip(
-                            label: Text(_themeLabel(strings, id)),
-                            selected: settings.themeId == id,
-                            onSelected: (_) => controller.setTheme(id),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    _PreviewText(settings: settings, palette: palette),
-                    const SizedBox(height: 18),
-                    _SliderTile(
-                      label: strings['settings_font_size'],
-                      value: settings.fontScale,
-                      min: 1.0,
-                      max: 2.6,
-                      divisions: 32,
-                      valueLabel:
-                          '${(settings.fontScale * 100).round()}%',
-                      onChanged: (value) => controller.setReaderTypography(
-                        fontScale: value,
-                      ),
-                    ),
-                    _SliderTile(
-                      label: strings['settings_line_height'],
-                      value: settings.lineHeight,
-                      min: 1.3,
-                      max: 2.6,
-                      divisions: 26,
-                      valueLabel: settings.lineHeight.toStringAsFixed(1),
-                      onChanged: (value) => controller.setReaderTypography(
-                        lineHeight: value,
-                      ),
-                    ),
-                    _SliderTile(
-                      label: strings['settings_paragraph_spacing'],
-                      value: settings.paragraphSpacing,
-                      min: 0,
-                      max: 44,
-                      divisions: 22,
-                      valueLabel:
-                          settings.paragraphSpacing.round().toString(),
-                      onChanged: (value) => controller.setReaderTypography(
-                        paragraphSpacing: value,
-                      ),
-                    ),
-                    _SliderTile(
-                      label: strings['settings_margin'],
-                      value: settings.readerMargin,
-                      min: 8,
-                      max: 48,
-                      divisions: 20,
-                      valueLabel: settings.readerMargin.round().toString(),
-                      onChanged: (value) => controller.setReaderTypography(
-                        readerMargin: value,
-                      ),
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_reading_tools'],
-                  icon: Icons.linear_scale_rounded,
-                  children: [
-                    _SwitchTile(
-                      title: strings['settings_ruler'],
-                      value: settings.showReadingRuler,
-                      onChanged: (_) => controller.toggleRuler(),
-                    ),
-                    _SwitchTile(
-                      title: strings['settings_invert_pdf'],
-                      value: settings.invertPdf,
-                      onChanged: (_) => controller.toggleInvertPdf(),
-                    ),
-                    _SwitchTile(
-                      title: strings['settings_contrast_pdf'],
-                      value: settings.highContrastPdf,
-                      onChanged: (_) => controller.toggleHighContrastPdf(),
-                    ),
-                    _SwitchTile(
-                      title: strings['settings_auto_advance'],
-                      value: settings.autoAdvancePages,
-                      onChanged: (value) => controller.patch(
-                        (s) => s.copyWith(autoAdvancePages: value),
-                      ),
-                    ),
-                    _SwitchTile(
-                      title: strings['settings_tts_preload'],
-                      value: settings.ttsPreload,
-                      onChanged: (value) => controller.patch(
-                        (s) => s.copyWith(ttsPreload: value),
-                      ),
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_tts'],
-                  icon: Icons.record_voice_over_rounded,
-                  children: [
-                    Text(
-                      strings['settings_tts_desc'],
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _baseUrlController,
-                      keyboardType: TextInputType.url,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: strings['settings_base_url'],
-                        hintText: 'https://tts.example.com',
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _usernameController,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: strings['settings_username'],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _passwordController,
-                      obscureText: !_showPassword,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: strings['settings_password'],
-                        suffixIcon: IconButton(
-                          onPressed: () => setState(
-                            () => _showPassword = !_showPassword,
-                          ),
-                          tooltip: _showPassword
-                              ? strings['settings_hide_password']
-                              : strings['settings_show_password'],
-                          icon: Icon(
-                            _showPassword
-                                ? Icons.visibility_off_rounded
-                                : Icons.visibility_rounded,
-                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 18),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final saveButton = OutlinedButton(
-                          onPressed:
-                              _savingTts || _testingTts ? null : _saveTts,
-                          child: _savingTts
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                  ),
-                                )
-                              : Text(strings['save']),
-                        );
-                        final testButton = ElevatedButton(
-                          onPressed:
-                              _savingTts || _testingTts ? null : _testTts,
-                          child: _testingTts
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                  ),
-                                )
-                              : Text(strings['settings_test_tts']),
-                        );
-                        if (constraints.maxWidth < 420) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                      const SizedBox(height: 18),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final saveButton = OutlinedButton(
+                            onPressed: _savingTts || _testingTts
+                                ? null
+                                : _saveTts,
+                            child: _savingTts
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.4,
+                                    ),
+                                  )
+                                : Text(strings['save']),
+                          );
+                          final testButton = ElevatedButton(
+                            onPressed: _savingTts || _testingTts
+                                ? null
+                                : _testTts,
+                            child: _testingTts
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.4,
+                                    ),
+                                  )
+                                : Text(strings['settings_test_tts']),
+                          );
+                          if (constraints.maxWidth < 420) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                saveButton,
+                                const SizedBox(height: 12),
+                                testButton,
+                              ],
+                            );
+                          }
+                          return Row(
                             children: [
-                              saveButton,
-                              const SizedBox(height: 12),
-                              testButton,
+                              Expanded(child: saveButton),
+                              const SizedBox(width: 12),
+                              Expanded(child: testButton),
                             ],
                           );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(child: saveButton),
-                            const SizedBox(width: 12),
-                            Expanded(child: testButton),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_summary'],
-                  icon: Icons.summarize_rounded,
-                  children: [
-                    Text(
-                      strings['settings_summary_desc'],
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _summaryUrlController,
-                      keyboardType: TextInputType.url,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: strings['settings_summary_url'],
-                        hintText: AppConfig.summaryBaseUrl,
+                        },
                       ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _summaryKeyController,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: strings['settings_summary_key'],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    OutlinedButton(
-                      onPressed: _savingSummary ? null : _saveSummary,
-                      child: _savingSummary
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                              ),
-                            )
-                          : Text(strings['save']),
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_security'],
-                  icon: Icons.shield_outlined,
-                  children: [
-                    _SwitchTile(
-                      title: strings['settings_pin'],
-                      subtitle: strings['settings_pin_desc'],
-                      value: _hasPin,
-                      onChanged: (value) {
-                        if (value) {
-                          _setPin();
-                        } else {
-                          _removePin();
-                        }
-                      },
-                    ),
-                    if (_hasPin)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
-                          onPressed: _setPin,
-                          icon: const Icon(Icons.password_rounded),
-                          label: Text(strings['settings_set_pin']),
-                        ),
-                      ),
-                    if (_hasPin)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
-                          onPressed: _removePin,
-                          icon: const Icon(Icons.lock_open_rounded),
-                          label: Text(strings['settings_remove_pin']),
-                        ),
-                      ),
-                  ],
-                ),
-                if (AndroidLauncherService.isSupported)
+                    ],
+                  ),
                   _Section(
-                    title: strings['settings_launcher'],
-                    icon: Icons.home_rounded,
+                    title: strings['settings_summary'],
+                    icon: Icons.summarize_rounded,
                     children: [
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(strings['settings_launcher_toggle']),
-                        subtitle: Text(strings['settings_launcher_desc']),
-                        value: _launcherEnabled,
-                        onChanged: (value) async {
-                          final updated =
-                              await AndroidLauncherService.setEnabled(value);
-                          if (mounted) {
-                            setState(() => _launcherEnabled = updated);
+                      Text(
+                        strings['settings_summary_desc'],
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _summaryUrlController,
+                        keyboardType: TextInputType.url,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        enableIMEPersonalizedLearning: false,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: strings['settings_summary_url'],
+                          hintText: AppConfig.summaryBaseUrl,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _summaryKeyController,
+                        obscureText: !_showSummaryKey,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        enableIMEPersonalizedLearning: false,
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: strings['settings_summary_key'],
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => _showSummaryKey = !_showSummaryKey,
+                            ),
+                            tooltip: _showSummaryKey
+                                ? strings['settings_hide_password']
+                                : strings['settings_show_password'],
+                            icon: Icon(
+                              _showSummaryKey
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      OutlinedButton(
+                        onPressed: _savingSummary ? null : _saveSummary,
+                        child: _savingSummary
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.4,
+                                ),
+                              )
+                            : Text(strings['save']),
+                      ),
+                    ],
+                  ),
+                  _Section(
+                    title: strings['settings_security'],
+                    icon: Icons.shield_outlined,
+                    children: [
+                      _SwitchTile(
+                        title: strings['settings_pin'],
+                        subtitle: strings['settings_pin_desc'],
+                        value: _hasPin,
+                        onChanged: (value) {
+                          if (value) {
+                            _setPin();
+                          } else {
+                            _removePin();
                           }
                         },
                       ),
-                      if (_launcherEnabled) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: AndroidLauncherService.openHomeSettings,
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          label: Text(strings['settings_launcher_choose']),
+                      if (_hasPin)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            onPressed: _setPin,
+                            icon: const Icon(Icons.password_rounded),
+                            label: Text(strings['settings_set_pin']),
+                          ),
                         ),
-                      ],
+                      if (_hasPin)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            onPressed: _removePin,
+                            icon: const Icon(Icons.lock_open_rounded),
+                            label: Text(strings['settings_remove_pin']),
+                          ),
+                        ),
                     ],
                   ),
-                _Section(
-                  title: strings['settings_storage'],
-                  icon: Icons.storage_rounded,
-                  children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.audiotrack_rounded),
-                      title: Text(strings['settings_clear_cache']),
-                      subtitle: Text(_formatBytes(_cacheBytes)),
-                      trailing: TextButton(
-                        onPressed: _clearCache,
-                        child: Text(strings['settings_clear_cache']),
+                  if (AndroidLauncherService.isSupported)
+                    _Section(
+                      title: strings['settings_launcher'],
+                      icon: Icons.home_rounded,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings['settings_launcher_toggle']),
+                          subtitle: Text(strings['settings_launcher_desc']),
+                          value: _launcherEnabled,
+                          onChanged: (value) async {
+                            final updated =
+                                await AndroidLauncherService.setEnabled(value);
+                            if (mounted) {
+                              setState(() => _launcherEnabled = updated);
+                            }
+                          },
+                        ),
+                        if (_launcherEnabled) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: AndroidLauncherService.openHomeSettings,
+                            icon: const Icon(Icons.open_in_new_rounded),
+                            label: Text(strings['settings_launcher_choose']),
+                          ),
+                        ],
+                      ],
+                    ),
+                  _Section(
+                    title: strings['settings_storage'],
+                    icon: Icons.storage_rounded,
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.audiotrack_rounded),
+                        title: Text(strings['settings_clear_cache']),
+                        subtitle: Text(_formatBytes(_cacheBytes)),
+                        trailing: TextButton(
+                          onPressed: _clearCache,
+                          child: Text(strings['settings_clear_cache']),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: _reset,
-                      icon: const Icon(Icons.restart_alt_rounded),
-                      label: Text(strings['settings_reset']),
-                    ),
-                  ],
-                ),
-                _Section(
-                  title: strings['settings_about'],
-                  icon: Icons.info_outline_rounded,
-                  children: [
-                    Text(
-                      strings['settings_about_body'],
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '${strings['settings_version']}: ${AppConfig.appVersion}',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: () => launchUrl(
-                        Uri.parse(AppConfig.privacyPolicyUrl),
-                        mode: LaunchMode.externalApplication,
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _reset,
+                        icon: const Icon(Icons.restart_alt_rounded),
+                        label: Text(strings['settings_reset']),
                       ),
-                      icon: const Icon(Icons.open_in_new_rounded),
-                      label: Text(strings['settings_privacy']),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                  _Section(
+                    title: strings['settings_about'],
+                    icon: Icons.info_outline_rounded,
+                    children: [
+                      Text(
+                        strings['settings_about_body'],
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${strings['settings_version']}: ${AppConfig.appVersion}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: () => launchUrl(
+                          Uri.parse(AppConfig.privacyPolicyUrl),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        icon: const Icon(Icons.open_in_new_rounded),
+                        label: Text(strings['settings_privacy']),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
     );
@@ -834,41 +937,38 @@ class _NewPinDialogState extends State<_NewPinDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          PinField(
-            label: widget.strings['onboarding_pin_title'],
-            controller: _pin,
-            autofocus: true,
-            onChanged: (_) => setState(() => _error = null),
-          ),
-          const SizedBox(height: 12),
-          PinField(
-            label: widget.strings['onboarding_pin_confirm'],
-            controller: _confirm,
-            onChanged: (_) => setState(() => _error = null),
-            onSubmitted: (_) => _submit(),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontWeight: FontWeight.w600,
-              ),
+            PinField(
+              label: widget.strings['onboarding_pin_title'],
+              controller: _pin,
+              autofocus: true,
+              onChanged: (_) => setState(() => _error = null),
             ),
+            const SizedBox(height: 12),
+            PinField(
+              label: widget.strings['onboarding_pin_confirm'],
+              controller: _confirm,
+              onChanged: (_) => setState(() => _error = null),
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ],
-        ],
-      ),
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(widget.strings['cancel']),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(widget.strings['save']),
-        ),
+        FilledButton(onPressed: _submit, child: Text(widget.strings['save'])),
       ],
     );
   }
@@ -945,9 +1045,7 @@ class _SliderTile extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(label, style: theme.textTheme.bodyLarge),
-            ),
+            Expanded(child: Text(label, style: theme.textTheme.bodyLarge)),
             Text(valueLabel, style: theme.textTheme.bodySmall),
           ],
         ),

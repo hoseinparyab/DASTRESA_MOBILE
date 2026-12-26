@@ -25,5 +25,10 @@ void main() {
       const raw = 'event: heartbeat\ndata: null\n\n';
       expect(() => parseGradioSse(raw), throwsFormatException);
     });
+
+    test('rejects oversized SSE payloads', () {
+      final raw = 'event: complete\ndata: [${'"a"' * 700000}]\n\n';
+      expect(() => parseGradioSse(raw), throwsFormatException);
+    });
   });
 }
