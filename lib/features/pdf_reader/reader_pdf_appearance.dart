@@ -28,6 +28,16 @@ List<List<double>> pdfPageColorMatrices(AppSettings settings) {
       settings.themeId == ReaderThemeId.sepia) {
     matrices.add(sepiaColorMatrix);
   }
+  final hasBrightness = settings.pdfBrightness.abs() > 0.01;
+  final hasContrast = (settings.pdfContrast - 1.0).abs() > 0.01;
+  if (hasBrightness || hasContrast) {
+    matrices.add(
+      pdfBrightnessContrastMatrix(
+        brightness: settings.pdfBrightness,
+        contrast: settings.pdfContrast,
+      ),
+    );
+  }
   return matrices;
 }
 

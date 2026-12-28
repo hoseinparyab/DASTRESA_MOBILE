@@ -66,6 +66,55 @@ class SettingsController extends StateNotifier<AppSettings> {
         ),
       );
 
+  Future<void> setPdfVisuals({
+    double? brightness,
+    double? contrast,
+    double? rulerHeightFraction,
+  }) =>
+      patch(
+        (s) => s.copyWith(
+          profileId: 'custom',
+          pdfBrightness: brightness,
+          pdfContrast: contrast,
+          rulerHeightFraction: rulerHeightFraction?.clamp(0.06, 0.32).toDouble(),
+        ),
+      );
+
+  Future<void> setSpeechRate(double rate) =>
+      patch((s) => s.copyWith(speechRate: rate.clamp(0.75, 1.50).toDouble()));
+
+  /// Restores the fixed-layout PDF viewer to normal visual appearance (no
+  /// filters, default brightness/contrast, ruler off, fit-width scale).
+  Future<void> resetPdfAppearance() => patch(
+        (s) => s.copyWith(
+          profileId: 'custom',
+          themeId: s.themeId == ReaderThemeId.sepia ||
+                  s.themeId == ReaderThemeId.highContrast
+              ? ReaderThemeId.dark
+              : s.themeId,
+          fontScale: 1.35,
+          readerMargin: 20,
+          invertPdf: false,
+          highContrastPdf: false,
+          pdfBrightness: 0.0,
+          pdfContrast: 1.0,
+          showReadingRuler: false,
+          rulerHeightFraction: 0.12,
+        ),
+      );
+
+  /// Resets reading preferences while keeping user contacts, history, and
+  /// language intact.
+  Future<void> resetReadingSettings() => patch(
+        (s) => const AppSettings().copyWith(
+          onboardingComplete: s.onboardingComplete,
+          language: s.language,
+          acknowledgedDictionaryNotice: s.acknowledgedDictionaryNotice,
+          contacts: s.contacts,
+          recentDocuments: s.recentDocuments,
+        ),
+      );
+
   Future<void> completeOnboarding(AppSettings settings) =>
       update(settings.copyWith(onboardingComplete: true));
 

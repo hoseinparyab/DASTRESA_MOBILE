@@ -22,7 +22,12 @@ import 'adaptive_paginator.dart';
 /// Settings mutations the adaptive reader can request. The reader screen wires
 /// these to the persisted settings controller.
 class AdaptiveSettingsActions {
-  const AdaptiveSettingsActions({this.updateTypography, this.setTheme});
+  const AdaptiveSettingsActions({
+    this.updateTypography,
+    this.setTheme,
+    this.setSpeechRate,
+    this.resetSettings,
+  });
 
   final void Function({
     double? fontScale,
@@ -32,6 +37,8 @@ class AdaptiveSettingsActions {
     String? fontFamily,
   })? updateTypography;
   final ValueChanged<ReaderThemeId>? setTheme;
+  final ValueChanged<double>? setSpeechRate;
+  final VoidCallback? resetSettings;
 }
 
 typedef AdaptivePageLoader = Future<AdaptivePageData> Function(
@@ -820,6 +827,8 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       onMargin: (value) => _applyTypography(readerMargin: value),
       onFontFamily: (value) => _applyTypography(fontFamily: value),
       onTheme: (value) => widget.actions.setTheme?.call(value),
+      onSpeechRate: widget.actions.setSpeechRate,
+      onResetSettings: widget.actions.resetSettings,
     );
   }
 

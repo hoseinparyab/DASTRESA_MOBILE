@@ -455,6 +455,9 @@ class PdfOcrSelectionBar extends StatelessWidget {
     required this.onSave,
     required this.onCancel,
     this.onLookupMeaning,
+    this.onMagnify,
+    this.onAddNote,
+    this.onReadAloud,
   });
 
   final AppStrings strings;
@@ -465,6 +468,9 @@ class PdfOcrSelectionBar extends StatelessWidget {
   final VoidCallback onSave;
   final VoidCallback onCancel;
   final VoidCallback? onLookupMeaning;
+  final VoidCallback? onMagnify;
+  final VoidCallback? onAddNote;
+  final VoidCallback? onReadAloud;
 
   @override
   Widget build(BuildContext context) {
@@ -497,17 +503,32 @@ class PdfOcrSelectionBar extends StatelessWidget {
                           style: theme.textTheme.bodyMedium,
                         ),
                       ),
-                      if (onLookupMeaning != null && preview.isNotEmpty)
-                        TextButton.icon(
-                          onPressed: onLookupMeaning,
+                      if (onMagnify != null && preview.isNotEmpty)
+                        IconButton(
+                          tooltip: strings['pdf_focus_card_action'],
+                          onPressed: onMagnify,
+                          icon: const Icon(Icons.zoom_in_rounded, size: 20),
+                        ),
+                      if (onReadAloud != null && preview.isNotEmpty)
+                        IconButton(
+                          tooltip: strings['pdf_focus_read'],
+                          onPressed: onReadAloud,
                           icon: const Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 16,
+                            Icons.record_voice_over_rounded,
+                            size: 20,
                           ),
-                          label: Text(strings['word_meaning_action']),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                          ),
+                        ),
+                      if (onAddNote != null && preview.isNotEmpty)
+                        IconButton(
+                          tooltip: strings['adaptive_note_add'],
+                          onPressed: onAddNote,
+                          icon: const Icon(Icons.note_add_outlined, size: 20),
+                        ),
+                      if (onLookupMeaning != null && preview.isNotEmpty)
+                        IconButton(
+                          tooltip: strings['word_meaning_action'],
+                          onPressed: onLookupMeaning,
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 20),
                         ),
                       IconButton(
                         tooltip: strings['cancel'],

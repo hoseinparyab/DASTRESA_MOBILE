@@ -104,6 +104,8 @@ class AccessibilityProfile {
       paragraphSpacing: paragraphSpacing,
       invertPdf: invertPdf,
       highContrastPdf: highContrastPdf,
+      pdfBrightness: 0.0,
+      pdfContrast: 1.0,
       showReadingRuler: showReadingRuler,
     );
   }

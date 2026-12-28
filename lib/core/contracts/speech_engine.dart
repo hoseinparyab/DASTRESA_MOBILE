@@ -8,6 +8,11 @@ class SpeechState {
     this.isPaused = false,
     this.isPreparing = false,
     this.activeChunk,
+    this.chunkIndex = 0,
+    this.totalChunks = 0,
+    this.rate = 1.0,
+    this.activeWordStart,
+    this.activeWordEnd,
     this.source = SpeechSource.neural,
     this.message,
     this.error,
@@ -17,6 +22,15 @@ class SpeechState {
   final bool isPaused;
   final bool isPreparing;
   final TtsChunk? activeChunk;
+  final int chunkIndex;
+  final int totalChunks;
+  final double rate;
+
+  /// Optional 0-based range inside the normalized spoken text when the
+  /// underlying engine reports live word boundaries (e.g. device TTS).
+  final int? activeWordStart;
+  final int? activeWordEnd;
+
   final SpeechSource source;
   final String? message;
   final String? error;
@@ -29,6 +43,12 @@ class SpeechState {
     bool? isPreparing,
     TtsChunk? activeChunk,
     bool clearChunk = false,
+    int? chunkIndex,
+    int? totalChunks,
+    double? rate,
+    int? activeWordStart,
+    int? activeWordEnd,
+    bool clearWord = false,
     SpeechSource? source,
     String? message,
     bool clearMessage = false,
@@ -40,6 +60,11 @@ class SpeechState {
       isPaused: isPaused ?? this.isPaused,
       isPreparing: isPreparing ?? this.isPreparing,
       activeChunk: clearChunk ? null : (activeChunk ?? this.activeChunk),
+      chunkIndex: chunkIndex ?? this.chunkIndex,
+      totalChunks: totalChunks ?? this.totalChunks,
+      rate: rate ?? this.rate,
+      activeWordStart: clearWord ? null : (activeWordStart ?? this.activeWordStart),
+      activeWordEnd: clearWord ? null : (activeWordEnd ?? this.activeWordEnd),
       source: source ?? this.source,
       message: clearMessage ? null : (message ?? this.message),
       error: clearError ? null : (error ?? this.error),
@@ -59,7 +84,17 @@ abstract class SpeechEngine {
     bool prefetch = true,
     String? title,
     String? subtitle,
+    int startChunkIndex = 0,
+    double? rate,
   });
+
+  Future<void> setRate(double rate);
+
+  Future<void> skipToChunk(int chunkIndex);
+
+  Future<void> skipNext();
+
+  Future<void> skipPrevious();
 
   Future<void> pause();
 
