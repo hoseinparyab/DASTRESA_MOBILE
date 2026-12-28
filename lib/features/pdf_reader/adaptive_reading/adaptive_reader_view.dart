@@ -810,22 +810,16 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
 
   Future<void> _openSettingsSheet() async {
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await showReadingSettingsPanel(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => ReadingSettingsSheet(
-        settings: widget.settings,
-        strings: context.strings,
-        fa: widget.settings.language == AppLanguage.fa,
-        onFontScale: (value) => _applyTypography(fontScale: value),
-        onLineHeight: (value) => _applyTypography(lineHeight: value),
-        onMargin: (value) => _applyTypography(readerMargin: value),
-        onFontFamily: (value) => _applyTypography(fontFamily: value),
-        onTheme: (value) => widget.actions.setTheme?.call(value),
-      ),
+      settings: widget.settings,
+      strings: context.strings,
+      fa: widget.settings.language == AppLanguage.fa,
+      onFontScale: (value) => _applyTypography(fontScale: value),
+      onLineHeight: (value) => _applyTypography(lineHeight: value),
+      onMargin: (value) => _applyTypography(readerMargin: value),
+      onFontFamily: (value) => _applyTypography(fontFamily: value),
+      onTheme: (value) => widget.actions.setTheme?.call(value),
     );
   }
 

@@ -1,9 +1,116 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
+
+/// Displays [ReadingSettingsSheet] without dimming or obscuring the live
+/// reading area behind a dark modal barrier:
+/// - On wide/tablet viewports (`>= 700`), docks on the side (`width: 344`) so
+///   the reading page stays visible alongside it.
+/// - On compact portrait viewports (`< 700`), anchors cleanly at the bottom at
+///   compact height so the top half of the page stays uncovered and bright.
+Future<void> showReadingSettingsPanel({
+  required BuildContext context,
+  required AppSettings settings,
+  required AppStrings strings,
+  required bool fa,
+  bool fixedLayout = false,
+  bool reflowOnPdfTypography = false,
+  ValueChanged<bool>? onReflowOnPdfTypographyChanged,
+  ReaderThemeId? effectiveTheme,
+  ValueChanged<double>? onFontScale,
+  ValueChanged<double>? onLineHeight,
+  ValueChanged<double>? onMargin,
+  ValueChanged<String>? onFontFamily,
+  ValueChanged<ReaderThemeId>? onTheme,
+}) {
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: strings['close'],
+    barrierColor: Colors.transparent,
+    transitionDuration: reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 180),
+    pageBuilder: (dialogContext, animation, secondaryAnimation) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 700;
+          final sheet = ReadingSettingsSheet(
+            fixedLayout: fixedLayout,
+            dockedSide: isWide,
+            reflowOnPdfTypography: reflowOnPdfTypography,
+            onReflowOnPdfTypographyChanged: onReflowOnPdfTypographyChanged,
+            effectiveTheme: effectiveTheme,
+            settings: settings,
+            strings: strings,
+            fa: fa,
+            onFontScale: onFontScale,
+            onLineHeight: onLineHeight,
+            onMargin: onMargin,
+            onFontFamily: onFontFamily,
+            onTheme: onTheme,
+          );
+          if (isWide) {
+            return SafeArea(
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(
+                    end: 14,
+                    top: 12,
+                    bottom: 12,
+                  ),
+                  child: SizedBox(
+                    width: 344,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: sheet,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Material(
+              type: MaterialType.transparency,
+              child: sheet,
+            ),
+          );
+        },
+      );
+    },
+    transitionBuilder: (context, animation, secondaryAnimation, child) {
+      if (reduceMotion) return child;
+      final isWide = MediaQuery.sizeOf(context).width >= 700;
+      final isRtl = Directionality.of(context) == TextDirection.rtl;
+      final beginOffset = isWide
+          ? Offset(isRtl ? -0.08 : 0.08, 0)
+          : const Offset(0, 0.08);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: beginOffset,
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
 
 /// Shared reading-settings sheet used by both the adaptive text reader and the
 /// fixed-layout original PDF viewer.
@@ -19,6 +126,7 @@ class ReadingSettingsSheet extends StatefulWidget {
     required this.strings,
     required this.fa,
     this.fixedLayout = false,
+    this.dockedSide = false,
     this.reflowOnPdfTypography = false,
     this.onReflowOnPdfTypographyChanged,
     this.effectiveTheme,
@@ -35,6 +143,9 @@ class ReadingSettingsSheet extends StatefulWidget {
 
   /// Whether the sheet edits the fixed-layout original PDF view.
   final bool fixedLayout;
+
+  /// Whether the panel is docked at the side of a wide/tablet viewport.
+  final bool dockedSide;
 
   /// When true inside [fixedLayout] mode, changing typography unlocks line
   /// spacing/font family and triggers reflowed repagination instead of zoom.
@@ -105,46 +216,74 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
       return fa ? toPersianDigits(text) : text;
     }
 
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final maxHeight = widget.dockedSide
+        ? math.max(320.0, screenHeight - 28.0)
+        : math.max(340.0, math.min(460.0, screenHeight * 0.56));
+    final radius = widget.dockedSide
+        ? BorderRadius.circular(24)
+        : const BorderRadius.vertical(top: Radius.circular(24));
+
     return Theme(
       data: buildAppTheme(_theme),
-      child: Container(
-        key: const ValueKey('reading-settings-sheet'),
-        decoration: BoxDecoration(
-          color: palette.background,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border.all(color: palette.divider),
+      child: Material(
+        elevation: 14,
+        shadowColor: Colors.black54,
+        color: palette.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: palette.divider, width: 1.2),
         ),
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(
-                      color: palette.divider,
-                      borderRadius: BorderRadius.circular(2),
+        clipBehavior: Clip.antiAlias,
+        child: Container(
+          key: const ValueKey('reading-settings-sheet'),
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!widget.dockedSide)
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        decoration: BoxDecoration(
+                          color: palette.divider,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
                     ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings['adaptive_settings'],
+                          style: TextStyle(
+                            fontFamily: 'Vazirmatn',
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w700,
+                            color: palette.text,
+                          ),
+                        ),
+                      ),
+                      if (Navigator.of(context).canPop())
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: strings['close'],
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: palette.mutedText,
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                Text(
-                  strings['adaptive_settings'],
-                  style: TextStyle(
-                    fontFamily: 'Vazirmatn',
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    color: palette.text,
-                  ),
-                ),
                 if (widget.fixedLayout) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -224,144 +363,153 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                  const SizedBox(height: 8),
 
-                _sectionLabel(strings['adaptive_font_size'], palette),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final size in const [18, 24, 32, 48])
-                      ChoiceChip(
-                        key: ValueKey('adaptive-font-size-$size'),
-                        label: Text(
-                          number(size),
-                          style: const TextStyle(fontFamily: 'Vazirmatn'),
-                        ),
-                        selected: (_fontScale * 18 - size).abs() < 0.6,
-                        onSelected: widget.onFontScale == null
-                            ? null
-                            : (_) {
-                                final next = size / 18.0;
-                                setState(() => _fontScale = next);
-                                widget.onFontScale?.call(next);
-                              },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                _sectionLabel(
-                  '${strings['adaptive_line_spacing']} • ${number(_lineHeight)}',
-                  palette,
-                ),
-                Opacity(
-                  opacity: lineHeightLocked ? 0.5 : 1,
-                  child: Semantics(
-                    label: strings['adaptive_line_spacing'],
-                    child: Slider(
-                      key: const ValueKey('adaptive-line-height-slider'),
-                      value: _lineHeight,
-                      min: 1.4,
-                      max: 2.8,
-                      divisions: 14,
-                      label: number(_lineHeight),
-                      activeColor: palette.accent,
-                      onChanged: lineHeightLocked
-                          ? null
-                          : (value) => setState(() => _lineHeight = value),
-                      onChangeEnd: lineHeightLocked
-                          ? null
-                          : widget.onLineHeight,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-
-                _sectionLabel(
-                  '${strings['adaptive_margin']} • ${number(_margin)}',
-                  palette,
-                ),
-                Semantics(
-                  label: strings['adaptive_margin'],
-                  child: Slider(
-                    key: const ValueKey('adaptive-margin-slider'),
-                    value: _margin,
-                    min: 12,
-                    max: 48,
-                    divisions: 18,
-                    label: number(_margin),
-                    activeColor: palette.accent,
-                    onChanged: widget.onMargin == null
-                        ? null
-                        : (value) => setState(() => _margin = value),
-                    onChangeEnd: widget.onMargin,
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                _sectionLabel(strings['adaptive_font_family'], palette),
-                Opacity(
-                  opacity: fontFamilyLocked ? 0.5 : 1,
-                  child: Wrap(
+                  _sectionLabel(strings['adaptive_font_size'], palette),
+                  Wrap(
                     spacing: 8,
-                    runSpacing: 6,
+                    runSpacing: 4,
                     children: [
-                      for (final family in AppSettings.readerFontFamilies)
+                      for (final size in const [18, 24, 32, 48])
                         ChoiceChip(
-                          key: ValueKey('adaptive-font-family-$family'),
+                          key: ValueKey('adaptive-font-size-$size'),
+                          visualDensity: VisualDensity.compact,
                           label: Text(
-                            family == AppSettings.readerFontVazirmatn
-                                ? strings['adaptive_font_vazirmatn']
-                                : strings['adaptive_font_system'],
-                            style: TextStyle(
-                              fontFamily:
-                                  family == AppSettings.readerFontVazirmatn
-                                  ? 'Vazirmatn'
-                                  : null,
-                            ),
+                            number(size),
+                            style: const TextStyle(fontFamily: 'Vazirmatn'),
                           ),
-                          selected: _fontFamily == family,
-                          onSelected: fontFamilyLocked
+                          selected: (_fontScale * 18 - size).abs() < 0.6,
+                          onSelected: widget.onFontScale == null
                               ? null
                               : (_) {
-                                  setState(() => _fontFamily = family);
-                                  widget.onFontFamily?.call(family);
+                                  final next = size / 18.0;
+                                  setState(() => _fontScale = next);
+                                  widget.onFontScale?.call(next);
                                 },
                         ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 16),
+                  const SizedBox(height: 8),
 
-                _sectionLabel(strings['adaptive_theme'], palette),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final theme in const [
-                      ReaderThemeId.light,
-                      ReaderThemeId.sepia,
-                      ReaderThemeId.dark,
-                      ReaderThemeId.highContrast,
-                    ])
-                      ChoiceChip(
-                        key: ValueKey('adaptive-theme-${theme.name}'),
-                        label: Text(
-                          _themeLabel(theme),
-                          style: const TextStyle(fontFamily: 'Vazirmatn'),
-                        ),
-                        selected: _theme == theme,
-                        onSelected: widget.onTheme == null
+                  _sectionLabel(
+                    '${strings['adaptive_line_spacing']} • ${number(_lineHeight)}',
+                    palette,
+                  ),
+                  Opacity(
+                    opacity: lineHeightLocked ? 0.5 : 1,
+                    child: Semantics(
+                      label: strings['adaptive_line_spacing'],
+                      child: Slider(
+                        key: const ValueKey('adaptive-line-height-slider'),
+                        value: _lineHeight,
+                        min: 1.4,
+                        max: 2.8,
+                        divisions: 14,
+                        label: number(_lineHeight),
+                        activeColor: palette.accent,
+                        onChanged: lineHeightLocked
                             ? null
-                            : (_) {
-                                setState(() => _theme = theme);
-                                widget.onTheme?.call(theme);
+                            : (value) {
+                                setState(() => _lineHeight = value);
+                                widget.onLineHeight?.call(value);
                               },
+                        onChangeEnd: lineHeightLocked
+                            ? null
+                            : widget.onLineHeight,
                       ),
-                  ],
-                ),
-              ],
+                    ),
+                  ),
+
+                  _sectionLabel(
+                    '${strings['adaptive_margin']} • ${number(_margin)}',
+                    palette,
+                  ),
+                  Semantics(
+                    label: strings['adaptive_margin'],
+                    child: Slider(
+                      key: const ValueKey('adaptive-margin-slider'),
+                      value: _margin,
+                      min: 12,
+                      max: 48,
+                      divisions: 18,
+                      label: number(_margin),
+                      activeColor: palette.accent,
+                      onChanged: widget.onMargin == null
+                          ? null
+                          : (value) {
+                              setState(() => _margin = value);
+                              widget.onMargin?.call(value);
+                            },
+                      onChangeEnd: widget.onMargin,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+
+                  _sectionLabel(strings['adaptive_font_family'], palette),
+                  Opacity(
+                    opacity: fontFamilyLocked ? 0.5 : 1,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final family in AppSettings.readerFontFamilies)
+                          ChoiceChip(
+                            key: ValueKey('adaptive-font-family-$family'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              family == AppSettings.readerFontVazirmatn
+                                  ? strings['adaptive_font_vazirmatn']
+                                  : strings['adaptive_font_system'],
+                              style: TextStyle(
+                                fontFamily:
+                                    family == AppSettings.readerFontVazirmatn
+                                    ? 'Vazirmatn'
+                                    : null,
+                              ),
+                            ),
+                            selected: _fontFamily == family,
+                            onSelected: fontFamilyLocked
+                                ? null
+                                : (_) {
+                                    setState(() => _fontFamily = family);
+                                    widget.onFontFamily?.call(family);
+                                  },
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  _sectionLabel(strings['adaptive_theme'], palette),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final theme in const [
+                        ReaderThemeId.light,
+                        ReaderThemeId.sepia,
+                        ReaderThemeId.dark,
+                        ReaderThemeId.highContrast,
+                      ])
+                        ChoiceChip(
+                          key: ValueKey('adaptive-theme-${theme.name}'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(
+                            _themeLabel(theme),
+                            style: const TextStyle(fontFamily: 'Vazirmatn'),
+                          ),
+                          selected: _theme == theme,
+                          onSelected: widget.onTheme == null
+                              ? null
+                              : (_) {
+                                  setState(() => _theme = theme);
+                                  widget.onTheme?.call(theme);
+                                },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
