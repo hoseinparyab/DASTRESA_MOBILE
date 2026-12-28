@@ -27,10 +27,13 @@ import '../summary/summary_sheet.dart';
 import 'pdf_highlight_ocr.dart';
 import 'pdf_highlight_sheet.dart';
 import 'pdf_highlights.dart';
+import 'reader_pdf_appearance.dart';
 import 'reading_ruler.dart';
+import 'reading_settings_sheet.dart';
 import 'page_text_detection.dart';
 import 'region_ocr.dart';
-import 'reflow_view.dart';
+import 'adaptive_reading/adaptive_document.dart';
+import 'adaptive_reading/adaptive_reader_view.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
   const ReaderScreen({
@@ -53,6 +56,8 @@ enum _ReaderMenuAction {
   regionQuotes,
   toc,
   jump,
+  bookmark,
+  annotations,
   highlight,
   ruler,
   invert,
@@ -77,7 +82,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   late final SpeechEngine _speechEngine;
   StreamSubscription<SpeechState>? _speechSubscription;
   Timer? _saveTimer;
-  Timer? _pageTextTimer;
   Timer? _inspectTimer;
   Timer? _hintDismissTimer;
   int? _hintTimerPage;
@@ -86,6 +90,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   int _pageCount = 0;
   bool _loading = true;
   bool _reflow = false;
+  bool _reflowOnPdfTypography = true;
   bool _chromeVisible = true;
   bool _autoContinue = false;
   bool _advancing = false;
@@ -476,6 +481,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     required List<Rect> rects,
     required String text,
     required Color color,
+    int? charStart,
+    int? charEnd,
   }) async {
     final documentId = await _resolveDocumentId();
     if (documentId == null) return false;
@@ -487,6 +494,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       text: text,
       color: color.toARGB32(),
       createdAt: DateTime.now(),
+      charStart: charStart != null && charEnd != null && charEnd > charStart
+          ? charStart
+          : null,
+      charEnd: charStart != null && charEnd != null && charEnd > charStart
+          ? charEnd
+          : null,
     );
     try {
       await PdfHighlightStore.save(highlight);
@@ -1039,7 +1052,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _saveTimer?.cancel();
-    _pageTextTimer?.cancel();
     _inspectTimer?.cancel();
     _hintDismissTimer?.cancel();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
@@ -1580,6 +1592,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       case _ReaderMenuAction.jump:
         await _askJump();
         return;
+      case _ReaderMenuAction.bookmark:
+        await _togglePdfPageBookmark();
+        return;
+      case _ReaderMenuAction.annotations:
+        await _openPdfAnnotationsSheet();
+        return;
       case _ReaderMenuAction.highlight:
         final text = await _ensurePageText(_page);
         if (!mounted) return;
@@ -1650,12 +1668,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 ],
               ),
               actions: [
+                if (!_reflow)
+                  IconButton(
+                    key: const ValueKey('pdf_settings_button'),
+                    onPressed: _loading ? null : _openPdfSettingsSheet,
+                    tooltip: strings['adaptive_settings'],
+                    icon: const Icon(Icons.tune_rounded, size: 26),
+                  ),
                 IconButton(
                   onPressed: _loading
                       ? null
                       : () {
-                          setState(() => _reflow = !_reflow);
-                          if (_reflow) _ensurePageText(_page);
+                          setState(() {
+                            _reflow = !_reflow;
+                            _clearWordMeaningState();
+                          });
                         },
                   tooltip: _reflow
                       ? strings['reader_original']
@@ -1710,6 +1737,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       child: ListTile(
                         leading: const Icon(Icons.pin_rounded),
                         title: Text(strings['reader_jump']),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.bookmark,
+                      child: ListTile(
+                        leading: const Icon(Icons.bookmark_add_outlined),
+                        title: Text(strings['adaptive_bookmark_add']),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.annotations,
+                      child: ListTile(
+                        leading: const Icon(Icons.format_list_bulleted_rounded),
+                        title: Text(strings['adaptive_annotations']),
                       ),
                     ),
                     PopupMenuItem(
@@ -2218,13 +2259,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
+    final pdfMargin =
+        _chromeVisible ? settings.readerMargin.clamp(8.0, 48.0).toDouble() : 0.0;
     Widget viewer = PdfViewer(
       _documentRef ?? PdfDocumentRefDirect(document, autoDispose: false),
       controller: _pdfController,
       params: PdfViewerParams(
         backgroundColor: palette.background,
         layoutStrategy: SequentialPagesLayout(
-          margin: (!_chromeVisible && !_reflow) ? 0 : 10,
+          margin: pdfMargin,
         ),
         imageCacheBudget: _pdfImageBudget,
         maxImageBytesCachedOnMemory: _pdfImageBudget.maximumBytes,
@@ -2309,7 +2352,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               return;
             }
             try {
-              await controller.goToPage(pageNumber: target);
+              // Apply the persisted reading font size as zoom before landing
+              // on the target page so returning to the original view keeps the
+              // user's chosen text size and page.
+              await _applyPdfZoom(
+                controller: controller,
+                duration: Duration.zero,
+                jumpToPage: target,
+              );
             } catch (_) {
               // The viewer was detached or replaced while navigating.
             }
@@ -2318,19 +2368,251 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       ),
     );
 
-    if (settings.highContrastPdf) {
+    for (final matrix in pdfPageColorMatrices(settings)) {
       viewer = ColorFiltered(
-        colorFilter: const ColorFilter.matrix(highContrastColorMatrix),
-        child: viewer,
-      );
-    }
-    if (settings.invertPdf) {
-      viewer = ColorFiltered(
-        colorFilter: const ColorFilter.matrix(invertColorMatrix),
+        colorFilter: ColorFilter.matrix(matrix),
         child: viewer,
       );
     }
     return RepaintBoundary(child: viewer);
+  }
+
+  Future<void> _applyPdfZoom({
+    PdfViewerController? controller,
+    double? fontScale,
+    int? jumpToPage,
+    Duration duration = const Duration(milliseconds: 180),
+  }) async {
+    final pdf = controller ?? _pdfController;
+    if (!mounted || !pdf.isReady) return;
+    final settings = ref.read(settingsControllerProvider);
+    try {
+      final layout = pdf.layout;
+      final viewWidth = pdf.viewSize.width;
+      final documentWidth = layout.documentSize.width;
+      if (viewWidth <= 0 || documentWidth <= 0) return;
+      final fitWidthZoom = viewWidth / documentWidth;
+      final factor = pdfZoomFactorForFontScale(
+        fontScale ?? settings.fontScale,
+      );
+      final targetZoom = (fitWidthZoom * factor)
+          .clamp(pdf.minScale, pdf.maxScale)
+          .toDouble();
+      if (targetZoom > 0 &&
+          (targetZoom - pdf.currentZoom).abs() > 0.001) {
+        await pdf.setZoom(pdf.centerPosition, targetZoom, duration: duration);
+      }
+      if (jumpToPage != null) {
+        await pdf.goToPage(pageNumber: jumpToPage);
+      }
+    } catch (_) {
+      // The viewer may have been detached or its layout may not be ready yet.
+    }
+  }
+
+  Future<void> _openPdfSettingsSheet() async {
+    if (!mounted) return;
+    final settings = ref.read(settingsControllerProvider);
+    final strings = context.strings;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => ReadingSettingsSheet(
+        fixedLayout: true,
+        reflowOnPdfTypography: _reflowOnPdfTypography,
+        onReflowOnPdfTypographyChanged: (enabled) {
+          if (mounted) setState(() => _reflowOnPdfTypography = enabled);
+        },
+        settings: settings,
+        strings: strings,
+        fa: settings.language == AppLanguage.fa,
+        effectiveTheme: _reflowOnPdfTypography
+            ? settings.themeId
+            : effectivePdfTheme(settings),
+        onFontScale: _onPdfFontScaleChanged,
+        onLineHeight: _onPdfLineHeightChanged,
+        onMargin: _onPdfMarginChanged,
+        onFontFamily: _onPdfFontFamilyChanged,
+        onTheme: _onPdfThemeChanged,
+      ),
+    );
+  }
+
+  void _activateReflowFromPdfTypography() {
+    if (!_reflowOnPdfTypography || _reflow || _loading) return;
+    setState(() {
+      _reflow = true;
+      _hasActivePdfSelection = false;
+      _clearWordMeaningState();
+    });
+  }
+
+  void _stepPdfFontScale(double delta) {
+    final current = ref.read(settingsControllerProvider).fontScale;
+    final next = (current + delta).clamp(0.85, 3.0).toDouble();
+    _onPdfFontScaleChanged(next);
+  }
+
+  void _onPdfFontScaleChanged(double value) {
+    unawaited(
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            fontScale: value,
+          ),
+    );
+    if (_reflowOnPdfTypography) {
+      _activateReflowFromPdfTypography();
+    } else {
+      unawaited(_applyPdfZoom(fontScale: value));
+    }
+  }
+
+  void _onPdfLineHeightChanged(double value) {
+    unawaited(
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            lineHeight: value,
+          ),
+    );
+    _activateReflowFromPdfTypography();
+  }
+
+  void _onPdfFontFamilyChanged(String value) {
+    unawaited(
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            fontFamily: value,
+          ),
+    );
+    _activateReflowFromPdfTypography();
+  }
+
+  void _onPdfMarginChanged(double value) {
+    unawaited(
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            readerMargin: value,
+          ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _reflow) return;
+      unawaited(_applyPdfZoom());
+    });
+  }
+
+  void _onPdfThemeChanged(ReaderThemeId theme) {
+    unawaited(ref.read(settingsControllerProvider.notifier).setTheme(theme));
+  }
+
+  Future<void> _togglePdfPageBookmark() async {
+    final documentId = await _resolveDocumentId();
+    if (!mounted || documentId == null) return;
+    final strings = context.strings;
+    final existing = (await AdaptiveAnnotationStore.loadForDocument(
+      documentId,
+    )).where(
+      (item) =>
+          item.kind == AdaptiveAnnotationKind.bookmark &&
+          item.anchor.sourcePage == _page,
+    );
+    if (existing.isNotEmpty) {
+      for (final item in existing) {
+        await AdaptiveAnnotationStore.remove(documentId, item.id);
+      }
+      if (mounted) _showMessage(strings['adaptive_annotation_removed']);
+      return;
+    }
+    final pageText = (await _ensurePageText(_page)).trim();
+    if (!mounted) return;
+    final quote = pageText.isEmpty
+        ? '${strings['page']} $_page'
+        : excerptForText(pageText);
+    final annotation = AdaptiveAnnotation(
+      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.bookmark),
+      kind: AdaptiveAnnotationKind.bookmark,
+      anchor: AdaptiveAnchor(
+        blockId: 'pdf-page-$_page',
+        blockOffset: 0,
+        sourcePage: _page,
+        sourceStart: 0,
+        sourceEnd: pageText.isEmpty ? 1 : math.min(200, pageText.length),
+        quote: quote,
+      ),
+      createdAt: DateTime.now(),
+    );
+    try {
+      await AdaptiveAnnotationStore.save(documentId, annotation);
+      if (mounted) _showMessage(strings['adaptive_bookmark_saved']);
+    } catch (_) {
+      if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
+    }
+  }
+
+  Future<void> _openPdfAnnotationsSheet() async {
+    final documentId = await _resolveDocumentId();
+    if (!mounted || documentId == null) return;
+    final strings = context.strings;
+    final settings = ref.read(settingsControllerProvider);
+    final palette = ReaderPalette.of(settings.themeId);
+    final annotations = await AdaptiveAnnotationStore.loadForDocument(
+      documentId,
+    );
+    if (!mounted) return;
+    await showAdaptiveAnnotationsModal(
+      context: context,
+      annotations: annotations,
+      palette: palette,
+      strings: strings,
+      fa: settings.language == AppLanguage.fa,
+      onJump: (anchor) => unawaited(_jumpToPage(anchor.sourcePage)),
+      onDelete: (annotation) async {
+        try {
+          await AdaptiveAnnotationStore.remove(documentId, annotation.id);
+        } catch (_) {
+          if (mounted) {
+            _showMessage(strings['adaptive_annotation_save_failed']);
+          }
+          return false;
+        }
+        if (mounted) _showMessage(strings['adaptive_annotation_removed']);
+        return true;
+      },
+    );
+  }
+
+  Future<void> _saveAdaptiveHighlight(AdaptiveTextSelection selection) async {
+    if (!mounted) return;
+    final strings = context.strings;
+    final color = await showPdfHighlightColorSheet(
+      context: context,
+      strings: strings,
+      initialColor: _highlightColor,
+      previewText: selection.text,
+    );
+    if (color == null || !mounted) return;
+    final saved = await _saveNewHighlight(
+      pageNumber: selection.sourcePage,
+      rects: selection.rects,
+      text: selection.text,
+      color: color,
+      charStart: selection.pageStart,
+      charEnd: selection.pageEnd,
+    );
+    if (!mounted) return;
+    if (saved) {
+      setState(() => _highlightColor = color);
+      _showMessage(strings['pdf_highlight_saved']);
+    } else {
+      _showMessage(strings['pdf_highlight_save_failed']);
+    }
+  }
+
+  Future<void> _openOriginalFromAdaptive(int page) async {
+    if (!mounted) return;
+    setState(() {
+      _reflow = false;
+      _clearWordMeaningState();
+    });
+    await _jumpToPage(page);
   }
 
   Widget _buildReflow(
@@ -2338,16 +2620,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     ReaderPalette palette,
     AppStrings strings,
   ) {
-    final text = _pageTexts[_page];
-    final extracting = _extracting.contains(_page);
-
-    if (text == null) {
-      if (!extracting) {
-        _pageTextTimer ??= Timer(Duration.zero, () {
-          _pageTextTimer = null;
-          _ensurePageText(_page);
-        });
-      }
+    final document = _document;
+    if (document == null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2360,49 +2634,64 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: _meaningWord == null ? null : _dismissWordMeaning,
-            child: ReflowView(
-              text: text,
-              settings: settings,
-              palette: palette,
-              activeChunkStart: _speech.activeChunk?.start,
-              topPadding: 18,
-              onCreateHighlight: (selected) => showHighlightCardSheet(
-                context: context,
-                initialText: selected,
-                documentTitle: widget.title,
-                pageNumber: _page,
+    final actions = AdaptiveSettingsActions(
+      updateTypography: ({
+        fontScale,
+        lineHeight,
+        paragraphSpacing,
+        readerMargin,
+        fontFamily,
+      }) {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).setReaderTypography(
+                fontScale: fontScale,
+                lineHeight: lineHeight,
+                paragraphSpacing: paragraphSpacing,
+                readerMargin: readerMargin,
+                fontFamily: fontFamily,
               ),
-              onLookupWord: (word, globalAnchor) => unawaited(
-                _lookupWordMeaning(
-                  rawSelection: word,
-                  anchor: globalAnchor,
-                  contextText: text,
-                  anchorIsGlobal: true,
-                ),
-              ),
-            ),
-          ),
+        );
+      },
+      setTheme: (theme) {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).setTheme(theme),
+        );
+      },
+    );
+
+    return AdaptiveReaderView(
+      key: ObjectKey(document),
+      document: document,
+      documentId: _documentId,
+      title: widget.title,
+      initialPage: _page,
+      settings: settings,
+      palette: palette,
+      highlights: _highlights,
+      actions: actions,
+      onSourcePageChanged: (page) {
+        if (!mounted || page == _page) return;
+        setState(() => _page = page);
+        _rememberPosition();
+      },
+      onHighlightSelection: _saveAdaptiveHighlight,
+      onLookupWord: (word, globalAnchor, contextText) => unawaited(
+        _lookupWordMeaning(
+          rawSelection: word,
+          anchor: globalAnchor,
+          contextText: contextText,
+          anchorIsGlobal: true,
         ),
-        if (extracting)
-          const Positioned(
-            top: 12,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.4),
-              ),
-            ),
-          ),
-      ],
+      ),
+      onCreateQuote: (selected, pageNumber) => unawaited(
+        showHighlightCardSheet(
+          context: context,
+          initialText: selected,
+          documentTitle: widget.title,
+          pageNumber: pageNumber,
+        ),
+      ),
+      onOpenOriginalPage: (page) => unawaited(_openOriginalFromAdaptive(page)),
     );
   }
 
@@ -2501,7 +2790,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                   _reflow = next;
                                   _clearWordMeaningState();
                                 });
-                                if (next) _ensurePageText(_page);
                               },
                       ),
                       const SizedBox(width: 8),
@@ -2511,8 +2799,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               .read(settingsControllerProvider.notifier)
                               .setReaderTypography(
                                 fontScale: (settings.fontScale - 0.1).clamp(
-                                  1.0,
-                                  2.6,
+                                  0.85,
+                                  3.0,
                                 ),
                               ),
                           tooltip: strings['reader_font_smaller'],
@@ -2524,14 +2812,28 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               .read(settingsControllerProvider.notifier)
                               .setReaderTypography(
                                 fontScale: (settings.fontScale + 0.1).clamp(
-                                  1.0,
-                                  2.6,
+                                  0.85,
+                                  3.0,
                                 ),
                               ),
                           tooltip: strings['reader_font_larger'],
                           icon: const Icon(Icons.text_increase_rounded),
                         ),
-                      ] else
+                      ] else ...[
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_font_decrease_bottom'),
+                          onPressed: () => _stepPdfFontScale(-0.1),
+                          tooltip: strings['reader_font_smaller'],
+                          icon: const Icon(Icons.text_decrease_rounded),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_font_increase_bottom'),
+                          onPressed: () => _stepPdfFontScale(0.1),
+                          tooltip: strings['reader_font_larger'],
+                          icon: const Icon(Icons.text_increase_rounded),
+                        ),
+                        const SizedBox(width: 4),
                         IconButton.outlined(
                           onPressed: () => ref
                               .read(settingsControllerProvider.notifier)
@@ -2543,6 +2845,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                 : Icons.linear_scale_outlined,
                           ),
                         ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_settings_button_bottom'),
+                          onPressed: _openPdfSettingsSheet,
+                          tooltip: strings['adaptive_settings'],
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
+                      ],
                       const SizedBox(width: 8),
                       if (_speech.isPlaying) ...[
                         IconButton.filledTonal(

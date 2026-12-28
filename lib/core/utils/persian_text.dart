@@ -233,6 +233,123 @@ bool _joinsToLeft(int code) =>
     code != 0x0648 && // و
     code != 0x0698; // ژ
 
+/// One glyph positioned in display space (top-left origin, y grows downward),
+/// already ordered visually from left to right on its physical line.
+typedef VisualGlyph = ({
+  int code,
+  double left,
+  double top,
+  double right,
+  double bottom,
+});
+
+/// Rebuilds a single physical line from glyphs sorted visually (left-to-right
+/// in display space) using the same bidi, bracket, digit and spacing rules as
+/// [normalizeExtractedPdfText]. Works for rotated pages too because the input
+/// positions are already in display coordinates.
+String normalizeVisualLineGlyphs(List<VisualGlyph> input) {
+  if (input.isEmpty) return '';
+  final bases = <_Glyph>[];
+  final marks = <_Glyph>[];
+  for (var i = 0; i < input.length; i++) {
+    final glyph = input[i];
+    final converted = _Glyph(
+      index: i,
+      code: glyph.code,
+      left: glyph.left,
+      bottom: -glyph.bottom,
+      right: glyph.right,
+      top: -glyph.top,
+    );
+    if (_isCombiningMark(glyph.code)) {
+      marks.add(converted);
+    } else {
+      bases.add(converted);
+    }
+  }
+  if (bases.isEmpty) return '';
+  for (final mark in marks) {
+    _Glyph? best;
+    var bestScore = double.infinity;
+    for (final base in bases) {
+      if (_isSpace(base.code)) continue;
+      final dx = (mark.cx - base.cx).abs();
+      final dy = (mark.cy - base.cy).abs();
+      final score = dx + 0.25 * dy;
+      if (score < bestScore) {
+        bestScore = score;
+        best = base;
+      }
+    }
+    if (best != null && bestScore < 80) best.marks.add(mark);
+  }
+
+  final visual = List<_Glyph>.of(bases)
+    ..sort((a, b) {
+      final byX = a.cx.compareTo(b.cx);
+      return byX != 0 ? byX : a.index.compareTo(b.index);
+    });
+
+  // Drop phantom spaces that overlap adjacent glyphs inside a single word.
+  final kept = <_Glyph>[];
+  for (var i = 0; i < visual.length; i++) {
+    final glyph = visual[i];
+    if (_isSpace(glyph.code)) {
+      _Glyph? left;
+      _Glyph? right;
+      for (var j = i - 1; j >= 0; j--) {
+        if (!_isSpace(visual[j].code)) {
+          left = visual[j];
+          break;
+        }
+      }
+      for (var j = i + 1; j < visual.length; j++) {
+        if (!_isSpace(visual[j].code)) {
+          right = visual[j];
+          break;
+        }
+      }
+      if (left != null && right != null) {
+        final gap = right.left - left.right;
+        if (gap < -0.12) continue;
+      }
+    }
+    kept.add(glyph);
+  }
+
+  // Recover word separators that the PDF encoded as a positioning jump.
+  final spaced = <_Glyph>[];
+  for (var i = 0; i < kept.length; i++) {
+    final glyph = kept[i];
+    if (i > 0 &&
+        _isRtlLetter(kept[i - 1].code) &&
+        _isRtlLetter(glyph.code) &&
+        _joinsToLeft(glyph.code)) {
+      final previous = kept[i - 1];
+      final gap = glyph.left - previous.right;
+      final threshold = math.max(
+        0.75,
+        0.075 * math.max(previous.height, glyph.height),
+      );
+      if (gap > threshold) {
+        spaced.add(
+          _Glyph(
+            index: glyph.index,
+            code: 0x20,
+            left: previous.right,
+            right: glyph.left,
+            bottom: math.min(previous.bottom, glyph.bottom),
+            top: math.max(previous.top, glyph.top),
+          ),
+        );
+      }
+    }
+    spaced.add(glyph);
+  }
+
+  return _cleanupExtractedLine(_resolveLine(spaced));
+}
+
 /// Maps indices of pdfrx's formatted page text back onto raw PDFium text and
 /// normalizes the selected range from the raw glyph geometry.
 ///

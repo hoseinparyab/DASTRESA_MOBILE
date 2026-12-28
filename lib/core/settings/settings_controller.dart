@@ -23,14 +23,24 @@ class SettingsController extends StateNotifier<AppSettings> {
   Future<void> setLanguage(AppLanguage language) =>
       patch((s) => s.copyWith(language: language));
 
-  Future<void> setTheme(ReaderThemeId theme) =>
-      patch((s) => s.copyWith(themeId: theme, profileId: 'custom'));
+  /// Applies [theme] to the reading experience and keeps the fixed-layout PDF
+  /// appearance flags in sync: dark renders PDF pages inverted, high contrast
+  /// applies the contrast filter, and light/sepia show the original page.
+  Future<void> setTheme(ReaderThemeId theme) => patch(
+        (s) => s.copyWith(
+          themeId: theme,
+          profileId: 'custom',
+          invertPdf: theme == ReaderThemeId.dark,
+          highContrastPdf: theme == ReaderThemeId.highContrast,
+        ),
+      );
 
   Future<void> setReaderTypography({
     double? fontScale,
     double? lineHeight,
     double? paragraphSpacing,
     double? readerMargin,
+    String? fontFamily,
   }) =>
       patch(
         (s) => s.copyWith(
@@ -39,6 +49,7 @@ class SettingsController extends StateNotifier<AppSettings> {
           lineHeight: lineHeight,
           paragraphSpacing: paragraphSpacing,
           readerMargin: readerMargin,
+          readerFontFamily: fontFamily,
         ),
       );
 
