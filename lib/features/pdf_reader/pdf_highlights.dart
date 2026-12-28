@@ -18,6 +18,8 @@ class PdfHighlight {
     required this.text,
     required this.color,
     this.createdAt,
+    this.charStart,
+    this.charEnd,
   });
 
   final String id;
@@ -30,6 +32,19 @@ class PdfHighlight {
   final int color;
   final DateTime? createdAt;
 
+  /// Optional range in the original page's adaptive source text. Highlights
+  /// created in Adaptive Reading Mode carry it so they still match after
+  /// typography changes repaginate the text; older highlights leave it null.
+  final int? charStart;
+  final int? charEnd;
+
+  bool hasSourceRangeOnPage(int page) =>
+      pageNumber == page &&
+      charStart != null &&
+      charEnd != null &&
+      charStart! >= 0 &&
+      charEnd! > charStart!;
+
   PdfHighlight copyWith({int? color}) => PdfHighlight(
         id: id,
         documentId: documentId,
@@ -38,6 +53,8 @@ class PdfHighlight {
         text: text,
         color: color ?? this.color,
         createdAt: createdAt,
+        charStart: charStart,
+        charEnd: charEnd,
       );
 
   Map<String, dynamic> toJson() => {
@@ -51,6 +68,8 @@ class PdfHighlight {
         'text': text,
         'color': color,
         if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+        if (charStart != null && charEnd != null) 'charStart': charStart,
+        if (charStart != null && charEnd != null) 'charEnd': charEnd,
       };
 
   factory PdfHighlight.fromJson(Map<String, dynamic> json) {
@@ -86,6 +105,11 @@ class PdfHighlight {
     }
     if (rects.isEmpty) throw const FormatException('Highlight has no rects');
     final createdAtRaw = json['createdAt'];
+    final rawCharStart = json['charStart'];
+    final rawCharEnd = json['charEnd'];
+    final charStart = rawCharStart is int && rawCharStart >= 0 ? rawCharStart : null;
+    final charEnd =
+        rawCharEnd is int && charStart != null && rawCharEnd > charStart ? rawCharEnd : null;
     return PdfHighlight(
       id: id,
       documentId: documentId,
@@ -94,6 +118,8 @@ class PdfHighlight {
       text: text,
       color: color.toInt(),
       createdAt: createdAtRaw is String ? DateTime.tryParse(createdAtRaw) : null,
+      charStart: charStart != null && charEnd != null ? charStart : null,
+      charEnd: charEnd,
     );
   }
 }

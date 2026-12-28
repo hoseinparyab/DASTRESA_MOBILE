@@ -1,0 +1,384 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/localization/app_strings.dart';
+import '../../app/theme/app_theme.dart';
+import '../../core/models/app_settings.dart';
+import '../../core/utils/persian_text.dart';
+
+/// Shared reading-settings sheet used by both the adaptive text reader and the
+/// fixed-layout original PDF viewer.
+///
+/// In [fixedLayout] mode the page geometry cannot be reflowed: font size is
+/// forwarded so the viewer can map it to zoom, margin is forwarded to the page
+/// layout, and line spacing / font family are shown disabled with an
+/// explanation that they only apply to Adaptive text.
+class ReadingSettingsSheet extends StatefulWidget {
+  const ReadingSettingsSheet({
+    super.key,
+    required this.settings,
+    required this.strings,
+    required this.fa,
+    this.fixedLayout = false,
+    this.reflowOnPdfTypography = false,
+    this.onReflowOnPdfTypographyChanged,
+    this.effectiveTheme,
+    this.onFontScale,
+    this.onLineHeight,
+    this.onMargin,
+    this.onFontFamily,
+    this.onTheme,
+  });
+
+  final AppSettings settings;
+  final AppStrings strings;
+  final bool fa;
+
+  /// Whether the sheet edits the fixed-layout original PDF view.
+  final bool fixedLayout;
+
+  /// When true inside [fixedLayout] mode, changing typography unlocks line
+  /// spacing/font family and triggers reflowed repagination instead of zoom.
+  final bool reflowOnPdfTypography;
+  final ValueChanged<bool>? onReflowOnPdfTypographyChanged;
+
+  /// Theme currently reflected by the fixed-layout PDF page. Defaults to
+  /// [AppSettings.themeId].
+  final ReaderThemeId? effectiveTheme;
+
+  final ValueChanged<double>? onFontScale;
+  final ValueChanged<double>? onLineHeight;
+  final ValueChanged<double>? onMargin;
+  final ValueChanged<String>? onFontFamily;
+  final ValueChanged<ReaderThemeId>? onTheme;
+
+  @override
+  State<ReadingSettingsSheet> createState() => _ReadingSettingsSheetState();
+}
+
+class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
+  late double _fontScale;
+  late double _lineHeight;
+  late double _margin;
+  late String _fontFamily;
+  late ReaderThemeId _theme;
+  late bool _reflowOnPdf;
+
+  @override
+  void initState() {
+    super.initState();
+    _fontScale = widget.settings.fontScale;
+    _lineHeight = widget.settings.lineHeight.clamp(1.4, 2.8);
+    _margin = widget.settings.readerMargin.clamp(12.0, 48.0);
+    _fontFamily = widget.settings.readerFontFamily;
+    _theme = widget.effectiveTheme ?? widget.settings.themeId;
+    _reflowOnPdf = widget.onReflowOnPdfTypographyChanged != null &&
+        widget.reflowOnPdfTypography;
+  }
+
+  String _themeLabel(ReaderThemeId id) {
+    switch (id) {
+      case ReaderThemeId.light:
+        return widget.strings['adaptive_theme_light'];
+      case ReaderThemeId.sepia:
+        return widget.strings['adaptive_theme_sepia'];
+      case ReaderThemeId.dark:
+        return widget.strings['adaptive_theme_dark'];
+      case ReaderThemeId.highContrast:
+        return widget.strings['adaptive_theme_high_contrast'];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = widget.strings;
+    final fa = widget.fa;
+    final palette = ReaderPalette.of(_theme);
+    final supportsReflowSwitch =
+        widget.fixedLayout && widget.onReflowOnPdfTypographyChanged != null;
+    final lockedToFixedZoom = widget.fixedLayout && !_reflowOnPdf;
+    final lineHeightLocked = lockedToFixedZoom || widget.onLineHeight == null;
+    final fontFamilyLocked = lockedToFixedZoom || widget.onFontFamily == null;
+    String number(num value) {
+      final text = value is int || value == value.roundToDouble()
+          ? value.round().toString()
+          : value.toStringAsFixed(1);
+      return fa ? toPersianDigits(text) : text;
+    }
+
+    return Theme(
+      data: buildAppTheme(_theme),
+      child: Container(
+        key: const ValueKey('reading-settings-sheet'),
+        decoration: BoxDecoration(
+          color: palette.background,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(color: palette.divider),
+        ),
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: palette.divider,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Text(
+                  strings['adaptive_settings'],
+                  style: TextStyle(
+                    fontFamily: 'Vazirmatn',
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: palette.text,
+                  ),
+                ),
+                if (widget.fixedLayout) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    strings['pdf_settings_subtitle'],
+                    style: TextStyle(
+                      fontFamily: 'Vazirmatn',
+                      fontSize: 13,
+                      color: palette.mutedText,
+                    ),
+                  ),
+                  if (supportsReflowSwitch) ...[
+                    const SizedBox(height: 12),
+                    _sectionLabel(strings['pdf_settings_mode_label'], palette),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          key: const ValueKey('pdf-mode-reflow'),
+                          label: Text(
+                            strings['pdf_settings_mode_reflow'],
+                            style: const TextStyle(fontFamily: 'Vazirmatn'),
+                          ),
+                          selected: _reflowOnPdf,
+                          onSelected: (_) {
+                            setState(() => _reflowOnPdf = true);
+                            widget.onReflowOnPdfTypographyChanged?.call(true);
+                          },
+                        ),
+                        ChoiceChip(
+                          key: const ValueKey('pdf-mode-zoom'),
+                          label: Text(
+                            strings['pdf_settings_mode_zoom'],
+                            style: const TextStyle(fontFamily: 'Vazirmatn'),
+                          ),
+                          selected: !_reflowOnPdf,
+                          onSelected: (_) {
+                            setState(() => _reflowOnPdf = false);
+                            widget.onReflowOnPdfTypographyChanged?.call(false);
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Container(
+                    key: const ValueKey('pdf-settings-fixed-note'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: palette.divider),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 18,
+                          color: palette.mutedText,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _reflowOnPdf
+                                ? strings['pdf_settings_reflow_note']
+                                : strings['pdf_settings_fixed_note'],
+                            style: TextStyle(
+                              fontFamily: 'Vazirmatn',
+                              fontSize: 13,
+                              height: 1.6,
+                              color: palette.mutedText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+
+                _sectionLabel(strings['adaptive_font_size'], palette),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final size in const [18, 24, 32, 48])
+                      ChoiceChip(
+                        key: ValueKey('adaptive-font-size-$size'),
+                        label: Text(
+                          number(size),
+                          style: const TextStyle(fontFamily: 'Vazirmatn'),
+                        ),
+                        selected: (_fontScale * 18 - size).abs() < 0.6,
+                        onSelected: widget.onFontScale == null
+                            ? null
+                            : (_) {
+                                final next = size / 18.0;
+                                setState(() => _fontScale = next);
+                                widget.onFontScale?.call(next);
+                              },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                _sectionLabel(
+                  '${strings['adaptive_line_spacing']} • ${number(_lineHeight)}',
+                  palette,
+                ),
+                Opacity(
+                  opacity: lineHeightLocked ? 0.5 : 1,
+                  child: Semantics(
+                    label: strings['adaptive_line_spacing'],
+                    child: Slider(
+                      key: const ValueKey('adaptive-line-height-slider'),
+                      value: _lineHeight,
+                      min: 1.4,
+                      max: 2.8,
+                      divisions: 14,
+                      label: number(_lineHeight),
+                      activeColor: palette.accent,
+                      onChanged: lineHeightLocked
+                          ? null
+                          : (value) => setState(() => _lineHeight = value),
+                      onChangeEnd: lineHeightLocked
+                          ? null
+                          : widget.onLineHeight,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+
+                _sectionLabel(
+                  '${strings['adaptive_margin']} • ${number(_margin)}',
+                  palette,
+                ),
+                Semantics(
+                  label: strings['adaptive_margin'],
+                  child: Slider(
+                    key: const ValueKey('adaptive-margin-slider'),
+                    value: _margin,
+                    min: 12,
+                    max: 48,
+                    divisions: 18,
+                    label: number(_margin),
+                    activeColor: palette.accent,
+                    onChanged: widget.onMargin == null
+                        ? null
+                        : (value) => setState(() => _margin = value),
+                    onChangeEnd: widget.onMargin,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                _sectionLabel(strings['adaptive_font_family'], palette),
+                Opacity(
+                  opacity: fontFamilyLocked ? 0.5 : 1,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final family in AppSettings.readerFontFamilies)
+                        ChoiceChip(
+                          key: ValueKey('adaptive-font-family-$family'),
+                          label: Text(
+                            family == AppSettings.readerFontVazirmatn
+                                ? strings['adaptive_font_vazirmatn']
+                                : strings['adaptive_font_system'],
+                            style: TextStyle(
+                              fontFamily:
+                                  family == AppSettings.readerFontVazirmatn
+                                  ? 'Vazirmatn'
+                                  : null,
+                            ),
+                          ),
+                          selected: _fontFamily == family,
+                          onSelected: fontFamilyLocked
+                              ? null
+                              : (_) {
+                                  setState(() => _fontFamily = family);
+                                  widget.onFontFamily?.call(family);
+                                },
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                _sectionLabel(strings['adaptive_theme'], palette),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final theme in const [
+                      ReaderThemeId.light,
+                      ReaderThemeId.sepia,
+                      ReaderThemeId.dark,
+                      ReaderThemeId.highContrast,
+                    ])
+                      ChoiceChip(
+                        key: ValueKey('adaptive-theme-${theme.name}'),
+                        label: Text(
+                          _themeLabel(theme),
+                          style: const TextStyle(fontFamily: 'Vazirmatn'),
+                        ),
+                        selected: _theme == theme,
+                        onSelected: widget.onTheme == null
+                            ? null
+                            : (_) {
+                                setState(() => _theme = theme);
+                                widget.onTheme?.call(theme);
+                              },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text, ReaderPalette palette) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontFamily: 'Vazirmatn',
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        color: palette.mutedText,
+      ),
+    ),
+  );
+}

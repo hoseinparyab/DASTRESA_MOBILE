@@ -83,6 +83,14 @@ class RecentDocument {
 }
 
 class AppSettings {
+  /// Bundled Persian reading font, and the platform default fallback.
+  static const String readerFontVazirmatn = 'Vazirmatn';
+  static const String readerFontSystem = 'System';
+  static const List<String> readerFontFamilies = [
+    readerFontVazirmatn,
+    readerFontSystem,
+  ];
+
   const AppSettings({
     this.onboardingComplete = false,
     this.language = AppLanguage.fa,
@@ -92,6 +100,7 @@ class AppSettings {
     this.lineHeight = 1.9,
     this.paragraphSpacing = 18,
     this.readerMargin = 20,
+    this.readerFontFamily = readerFontVazirmatn,
     this.invertPdf = false,
     this.highContrastPdf = false,
     this.showReadingRuler = false,
@@ -111,6 +120,7 @@ class AppSettings {
   final double lineHeight;
   final double paragraphSpacing;
   final double readerMargin;
+  final String readerFontFamily;
   final bool invertPdf;
   final bool highContrastPdf;
   final bool showReadingRuler;
@@ -133,6 +143,7 @@ class AppSettings {
     double? lineHeight,
     double? paragraphSpacing,
     double? readerMargin,
+    String? readerFontFamily,
     bool? invertPdf,
     bool? highContrastPdf,
     bool? showReadingRuler,
@@ -152,6 +163,7 @@ class AppSettings {
       lineHeight: lineHeight ?? this.lineHeight,
       paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
       readerMargin: readerMargin ?? this.readerMargin,
+      readerFontFamily: readerFontFamily ?? this.readerFontFamily,
       invertPdf: invertPdf ?? this.invertPdf,
       highContrastPdf: highContrastPdf ?? this.highContrastPdf,
       showReadingRuler: showReadingRuler ?? this.showReadingRuler,
@@ -174,6 +186,7 @@ class AppSettings {
         'lineHeight': lineHeight,
         'paragraphSpacing': paragraphSpacing,
         'readerMargin': readerMargin,
+        'readerFontFamily': readerFontFamily,
         'invertPdf': invertPdf,
         'highContrastPdf': highContrastPdf,
         'showReadingRuler': showReadingRuler,
@@ -200,6 +213,9 @@ class AppSettings {
       lineHeight: (json['lineHeight'] as num?)?.toDouble() ?? 1.9,
       paragraphSpacing: (json['paragraphSpacing'] as num?)?.toDouble() ?? 18,
       readerMargin: (json['readerMargin'] as num?)?.toDouble() ?? 20,
+      readerFontFamily: readerFontFamilies.contains(json['readerFontFamily'])
+          ? json['readerFontFamily'] as String
+          : readerFontVazirmatn,
       invertPdf: json['invertPdf'] as bool? ?? false,
       highContrastPdf: json['highContrastPdf'] as bool? ?? false,
       showReadingRuler: json['showReadingRuler'] as bool? ?? false,

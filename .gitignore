@@ -46,5 +46,6 @@ GoogleService-Info.plist
 # OS noise
 Thumbs.db
 .DS_Store
-# Widget Preview related
+# Widget Preview & test screenshots
 .widget_preview/
+tool/_shots/

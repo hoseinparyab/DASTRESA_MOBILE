@@ -470,3 +470,11 @@ const List<double> highContrastColorMatrix = [
   1.5, 1.5, 1.5, 0, -190,
   0, 0, 0, 1, 0,
 ];
+
+/// Gentle warm paper tint applied to fixed-layout PDF pages in the sepia theme.
+const List<double> sepiaColorMatrix = [
+  0.80, 0.15, 0.05, 0, 10,
+  0.08, 0.85, 0.05, 0, 6,
+  0.04, 0.10, 0.78, 0, 0,
+  0, 0, 0, 1, 0,
+];
