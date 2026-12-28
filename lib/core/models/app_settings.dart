@@ -103,6 +103,9 @@ class AppSettings {
     this.readerFontFamily = readerFontVazirmatn,
     this.invertPdf = false,
     this.highContrastPdf = false,
+    this.pdfBrightness = 0.0,
+    this.pdfContrast = 1.0,
+    this.speechRate = 1.0,
     this.showReadingRuler = false,
     this.rulerHeightFraction = 0.12,
     this.autoAdvancePages = true,
@@ -123,6 +126,16 @@ class AppSettings {
   final String readerFontFamily;
   final bool invertPdf;
   final bool highContrastPdf;
+
+  /// Normalized brightness offset for fixed-layout PDF pages (-0.35..0.35).
+  final double pdfBrightness;
+
+  /// Contrast multiplier for fixed-layout PDF pages (0.75..1.85).
+  final double pdfContrast;
+
+  /// Voice reading speed multiplier (0.75..1.50).
+  final double speechRate;
+
   final bool showReadingRuler;
   final double rulerHeightFraction;
   final bool autoAdvancePages;
@@ -146,6 +159,9 @@ class AppSettings {
     String? readerFontFamily,
     bool? invertPdf,
     bool? highContrastPdf,
+    double? pdfBrightness,
+    double? pdfContrast,
+    double? speechRate,
     bool? showReadingRuler,
     double? rulerHeightFraction,
     bool? autoAdvancePages,
@@ -166,6 +182,11 @@ class AppSettings {
       readerFontFamily: readerFontFamily ?? this.readerFontFamily,
       invertPdf: invertPdf ?? this.invertPdf,
       highContrastPdf: highContrastPdf ?? this.highContrastPdf,
+      pdfBrightness: (pdfBrightness ?? this.pdfBrightness)
+          .clamp(-0.35, 0.35)
+          .toDouble(),
+      pdfContrast: (pdfContrast ?? this.pdfContrast).clamp(0.75, 1.85).toDouble(),
+      speechRate: (speechRate ?? this.speechRate).clamp(0.75, 1.50).toDouble(),
       showReadingRuler: showReadingRuler ?? this.showReadingRuler,
       rulerHeightFraction: rulerHeightFraction ?? this.rulerHeightFraction,
       autoAdvancePages: autoAdvancePages ?? this.autoAdvancePages,
@@ -189,6 +210,9 @@ class AppSettings {
         'readerFontFamily': readerFontFamily,
         'invertPdf': invertPdf,
         'highContrastPdf': highContrastPdf,
+        'pdfBrightness': pdfBrightness,
+        'pdfContrast': pdfContrast,
+        'speechRate': speechRate,
         'showReadingRuler': showReadingRuler,
         'rulerHeightFraction': rulerHeightFraction,
         'autoAdvancePages': autoAdvancePages,
@@ -218,6 +242,15 @@ class AppSettings {
           : readerFontVazirmatn,
       invertPdf: json['invertPdf'] as bool? ?? false,
       highContrastPdf: json['highContrastPdf'] as bool? ?? false,
+      pdfBrightness: ((json['pdfBrightness'] as num?)?.toDouble() ?? 0.0)
+          .clamp(-0.35, 0.35)
+          .toDouble(),
+      pdfContrast: ((json['pdfContrast'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.75, 1.85)
+          .toDouble(),
+      speechRate: ((json['speechRate'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.75, 1.50)
+          .toDouble(),
       showReadingRuler: json['showReadingRuler'] as bool? ?? false,
       rulerHeightFraction:
           (json['rulerHeightFraction'] as num?)?.toDouble() ?? 0.12,

@@ -478,3 +478,20 @@ const List<double> sepiaColorMatrix = [
   0.04, 0.10, 0.78, 0, 0,
   0, 0, 0, 1, 0,
 ];
+
+/// Builds a 4x5 RGBA color matrix that adjusts page contrast around mid-gray
+/// and shifts brightness in normalized `-0.35..0.35` steps.
+List<double> pdfBrightnessContrastMatrix({
+  required double brightness,
+  required double contrast,
+}) {
+  final c = contrast.clamp(0.75, 1.85).toDouble();
+  final b = brightness.clamp(-0.35, 0.35).toDouble();
+  final offset = 128.0 * (1.0 - c) + b * 255.0;
+  return [
+    c, 0, 0, 0, offset,
+    0, c, 0, 0, offset,
+    0, 0, c, 0, offset,
+    0, 0, 0, 1, 0,
+  ];
+}

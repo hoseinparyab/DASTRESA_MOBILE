@@ -27,6 +27,12 @@ Future<void> showReadingSettingsPanel({
   ValueChanged<double>? onMargin,
   ValueChanged<String>? onFontFamily,
   ValueChanged<ReaderThemeId>? onTheme,
+  ValueChanged<double>? onBrightness,
+  ValueChanged<double>? onContrast,
+  ValueChanged<double>? onRulerHeight,
+  ValueChanged<double>? onSpeechRate,
+  VoidCallback? onResetPdfView,
+  VoidCallback? onResetSettings,
 }) {
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
   return showGeneralDialog<void>(
@@ -55,6 +61,12 @@ Future<void> showReadingSettingsPanel({
             onMargin: onMargin,
             onFontFamily: onFontFamily,
             onTheme: onTheme,
+            onBrightness: onBrightness,
+            onContrast: onContrast,
+            onRulerHeight: onRulerHeight,
+            onSpeechRate: onSpeechRate,
+            onResetPdfView: onResetPdfView,
+            onResetSettings: onResetSettings,
           );
           if (isWide) {
             return SafeArea(
@@ -135,6 +147,12 @@ class ReadingSettingsSheet extends StatefulWidget {
     this.onMargin,
     this.onFontFamily,
     this.onTheme,
+    this.onBrightness,
+    this.onContrast,
+    this.onRulerHeight,
+    this.onSpeechRate,
+    this.onResetPdfView,
+    this.onResetSettings,
   });
 
   final AppSettings settings;
@@ -161,6 +179,12 @@ class ReadingSettingsSheet extends StatefulWidget {
   final ValueChanged<double>? onMargin;
   final ValueChanged<String>? onFontFamily;
   final ValueChanged<ReaderThemeId>? onTheme;
+  final ValueChanged<double>? onBrightness;
+  final ValueChanged<double>? onContrast;
+  final ValueChanged<double>? onRulerHeight;
+  final ValueChanged<double>? onSpeechRate;
+  final VoidCallback? onResetPdfView;
+  final VoidCallback? onResetSettings;
 
   @override
   State<ReadingSettingsSheet> createState() => _ReadingSettingsSheetState();
@@ -173,6 +197,10 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
   late String _fontFamily;
   late ReaderThemeId _theme;
   late bool _reflowOnPdf;
+  late double _brightness;
+  late double _contrast;
+  late double _rulerHeight;
+  late double _speechRate;
 
   @override
   void initState() {
@@ -184,6 +212,10 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
     _theme = widget.effectiveTheme ?? widget.settings.themeId;
     _reflowOnPdf = widget.onReflowOnPdfTypographyChanged != null &&
         widget.reflowOnPdfTypography;
+    _brightness = widget.settings.pdfBrightness.clamp(-0.35, 0.35);
+    _contrast = widget.settings.pdfContrast.clamp(0.75, 1.85);
+    _rulerHeight = widget.settings.rulerHeightFraction.clamp(0.06, 0.32);
+    _speechRate = widget.settings.speechRate.clamp(0.75, 1.50);
   }
 
   String _themeLabel(ReaderThemeId id) {
@@ -508,6 +540,149 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
                         ),
                     ],
                   ),
+                  if (widget.fixedLayout && widget.onBrightness != null) ...[
+                    const SizedBox(height: 10),
+                    _sectionLabel(
+                      '${strings['pdf_brightness']} • ${number((_brightness * 100).round())}%',
+                      palette,
+                    ),
+                    Semantics(
+                      label: strings['pdf_brightness'],
+                      child: Slider(
+                        key: const ValueKey('pdf-brightness-slider'),
+                        value: _brightness,
+                        min: -0.35,
+                        max: 0.35,
+                        divisions: 14,
+                        activeColor: palette.accent,
+                        onChanged: (value) {
+                          setState(() => _brightness = value);
+                          widget.onBrightness?.call(value);
+                        },
+                      ),
+                    ),
+                  ],
+                  if (widget.fixedLayout && widget.onContrast != null) ...[
+                    const SizedBox(height: 4),
+                    _sectionLabel(
+                      '${strings['pdf_contrast']} • ${number((_contrast * 100).round())}%',
+                      palette,
+                    ),
+                    Semantics(
+                      label: strings['pdf_contrast'],
+                      child: Slider(
+                        key: const ValueKey('pdf-contrast-slider'),
+                        value: _contrast,
+                        min: 0.75,
+                        max: 1.85,
+                        divisions: 11,
+                        activeColor: palette.accent,
+                        onChanged: (value) {
+                          setState(() => _contrast = value);
+                          widget.onContrast?.call(value);
+                        },
+                      ),
+                    ),
+                  ],
+                  if (widget.fixedLayout &&
+                      widget.settings.showReadingRuler &&
+                      widget.onRulerHeight != null) ...[
+                    const SizedBox(height: 4),
+                    _sectionLabel(
+                      '${strings['pdf_ruler_height']} • ${number((_rulerHeight * 100).round())}%',
+                      palette,
+                    ),
+                    Semantics(
+                      label: strings['pdf_ruler_height'],
+                      child: Slider(
+                        key: const ValueKey('pdf-ruler-height-slider'),
+                        value: _rulerHeight,
+                        min: 0.06,
+                        max: 0.32,
+                        divisions: 13,
+                        activeColor: palette.accent,
+                        onChanged: (value) {
+                          setState(() => _rulerHeight = value);
+                          widget.onRulerHeight?.call(value);
+                        },
+                      ),
+                    ),
+                  ],
+                  if (widget.onSpeechRate != null) ...[
+                    const SizedBox(height: 8),
+                    _sectionLabel(
+                      '${strings['pdf_tts_speed']} • ${number(_speechRate)}x',
+                      palette,
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final speed in const [0.75, 1.0, 1.25, 1.5])
+                          ChoiceChip(
+                            key: ValueKey('pdf-speech-rate-${speed.toString()}'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${number(speed)}x',
+                              style: const TextStyle(fontFamily: 'Vazirmatn'),
+                            ),
+                            selected: (_speechRate - speed).abs() < 0.05,
+                            onSelected: (_) {
+                              setState(() => _speechRate = speed);
+                              widget.onSpeechRate?.call(speed);
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (widget.onResetPdfView != null ||
+                      widget.onResetSettings != null) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (widget.onResetPdfView != null)
+                          OutlinedButton.icon(
+                            key: const ValueKey('pdf-reset-view-button'),
+                            onPressed: () {
+                              setState(() {
+                                _brightness = 0.0;
+                                _contrast = 1.0;
+                                _rulerHeight = 0.12;
+                                _fontScale = 1.35;
+                                _theme = ReaderThemeId.light;
+                              });
+                              widget.onResetPdfView?.call();
+                            },
+                            icon: const Icon(Icons.visibility_rounded, size: 18),
+                            label: Text(strings['pdf_reset_view']),
+                          ),
+                        if (widget.onResetSettings != null)
+                          TextButton.icon(
+                            key: const ValueKey('pdf-reset-settings-button'),
+                            onPressed: () {
+                              setState(() {
+                                _fontScale = 1.35;
+                                _lineHeight = 1.9;
+                                _margin = 20;
+                                _fontFamily = AppSettings.readerFontVazirmatn;
+                                _brightness = 0.0;
+                                _contrast = 1.0;
+                                _rulerHeight = 0.12;
+                                _speechRate = 1.0;
+                                _theme = widget.fixedLayout
+                                    ? ReaderThemeId.light
+                                    : ReaderThemeId.dark;
+                              });
+                              widget.onResetSettings?.call();
+                            },
+                            icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                            label: Text(strings['pdf_reset_settings']),
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),

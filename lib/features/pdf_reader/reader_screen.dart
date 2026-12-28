@@ -24,15 +24,18 @@ import '../dictionary/word_meaning_overlay.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../settings/settings_screen.dart';
 import '../summary/summary_sheet.dart';
+import 'pdf_focus_card.dart';
 import 'pdf_highlight_ocr.dart';
 import 'pdf_highlight_sheet.dart';
 import 'pdf_highlights.dart';
+import 'pdf_speech_sync.dart';
 import 'reader_pdf_appearance.dart';
 import 'reading_ruler.dart';
 import 'reading_settings_sheet.dart';
 import 'page_text_detection.dart';
 import 'region_ocr.dart';
 import 'adaptive_reading/adaptive_document.dart';
+import 'adaptive_reading/adaptive_extractor.dart';
 import 'adaptive_reading/adaptive_reader_view.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
@@ -62,6 +65,8 @@ enum _ReaderMenuAction {
   ruler,
   invert,
   contrast,
+  fitWidth,
+  resetView,
   summarize,
   summarizeRest,
   focusMode,
@@ -90,10 +95,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   int _pageCount = 0;
   bool _loading = true;
   bool _reflow = false;
-  bool _reflowOnPdfTypography = true;
+  bool _reflowOnPdfTypography = false;
   bool _chromeVisible = true;
   bool _autoContinue = false;
   bool _advancing = false;
+  int _speechPage = 0;
   String? _error;
   String? _lastNotice;
   final ValueNotifier<double> _rulerFraction = ValueNotifier<double>(0.32);
@@ -101,6 +107,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final Map<int, PageTextKind> _pageKinds = {};
   final Set<int> _dismissedHints = {};
   final Set<int> _checkingKinds = {};
+
+  final Map<int, PdfSpokenPageMap> _spokenMaps = {};
+  final AdaptiveExtractor _speechExtractor = AdaptiveExtractor(enableOcr: false);
+
+  String? _focusText;
+  int _focusPage = 0;
+  List<Rect> _focusNormRects = const [];
+  double _focusAnchorY = 0.5;
 
   String? _documentId;
   Future<String>? _documentIdFuture;
@@ -524,6 +538,200 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return selected.trim().isEmpty ? raw.trim() : selected.trim();
   }
 
+  Future<void> _openFocusCardFromSelection(
+    PdfTextSelectionDelegate delegate, {
+    double anchorY = 0.5,
+    VoidCallback? dismissMenu,
+  }) async {
+    final document = _document;
+    if (document == null) return;
+    final ranges = await delegate.getSelectedTextRanges();
+    final rawSelected = await delegate.getSelectedText();
+    var selected = await _normalizeSelectedRanges(
+      ranges,
+      document,
+      _rawPageTexts,
+    );
+    if (selected.trim().isEmpty) selected = rawSelected;
+    final trimmed = selected.trim();
+    var targetPage = _page;
+    var normRects = const <Rect>[];
+    for (final range in ranges) {
+      if (range.start == range.end) continue;
+      targetPage = range.pageNumber;
+      normRects = normalizedLineRectsForRanges(
+        ranges,
+        document,
+        onlyPage: targetPage,
+      );
+      break;
+    }
+    dismissMenu?.call();
+    if (!mounted || trimmed.isEmpty) return;
+    if (_hasActivePdfSelection) {
+      setState(() => _hasActivePdfSelection = false);
+    }
+    unawaited(delegate.clearTextSelection());
+    setState(() {
+      _focusText = trimmed;
+      _focusPage = targetPage;
+      _focusNormRects = normRects;
+      _focusAnchorY = anchorY.clamp(0.0, 1.0).toDouble();
+    });
+  }
+
+  Future<void> _openFocusCardForOcr({
+    required int pageNumber,
+    required String text,
+    required List<Rect> rects,
+  }) async {
+    final trimmed = text.trim();
+    if (!mounted || trimmed.isEmpty) return;
+    var anchorY = 0.5;
+    if (rects.isNotEmpty) {
+      final box = unionRects(rects);
+      anchorY = ((box.top + box.bottom) / 2).clamp(0.0, 1.0);
+    }
+    _clearOcrSelection();
+    setState(() {
+      _focusText = trimmed;
+      _focusPage = pageNumber;
+      _focusNormRects = rects;
+      _focusAnchorY = anchorY;
+    });
+  }
+
+  void _clearFocusCard() {
+    if (_focusText == null && _focusNormRects.isEmpty) return;
+    setState(() {
+      _focusText = null;
+      _focusPage = 0;
+      _focusNormRects = const [];
+      _focusAnchorY = 0.5;
+    });
+  }
+
+  Future<void> _addNoteFromSelectionDelegate(
+    PdfTextSelectionDelegate delegate, {
+    VoidCallback? dismissMenu,
+  }) async {
+    final ranges = await delegate.getSelectedTextRanges();
+    final selected = await _extractSelectedTextFromDelegate(delegate);
+    var targetPage = _page;
+    for (final range in ranges) {
+      if (range.start != range.end) {
+        targetPage = range.pageNumber;
+        break;
+      }
+    }
+    dismissMenu?.call();
+    if (!mounted || selected.isEmpty) return;
+    if (_hasActivePdfSelection) {
+      setState(() => _hasActivePdfSelection = false);
+    }
+    unawaited(delegate.clearTextSelection());
+    await _addNoteFromText(page: targetPage, text: selected);
+  }
+
+  Future<void> _addNoteFromText({
+    required int page,
+    required String text,
+  }) async {
+    final documentId = await _resolveDocumentId();
+    if (!mounted || documentId == null) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final strings = context.strings;
+    final controller = TextEditingController();
+    final note = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(strings['adaptive_note_title']),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '«${excerptForText(trimmed, maxCharacters: 140)}»',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: ReaderPalette.of(
+                    ref.read(settingsControllerProvider).themeId,
+                  ).mutedText,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                maxLines: 3,
+                minLines: 2,
+                decoration: InputDecoration(
+                  hintText: strings['adaptive_note_hint'],
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(strings['cancel']),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: Text(strings['save']),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || note == null || note.trim().isEmpty) return;
+    final pageText = _pageTexts[page] ?? '';
+    final idx = pageText.isEmpty ? -1 : pageText.indexOf(trimmed);
+    final sourceStart = idx >= 0 ? idx : 0;
+    final sourceEnd = sourceStart + trimmed.length;
+    final annotation = AdaptiveAnnotation(
+      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.note),
+      kind: AdaptiveAnnotationKind.note,
+      anchor: AdaptiveAnchor(
+        blockId: 'pdf-page-$page',
+        blockOffset: 0,
+        sourcePage: page,
+        sourceStart: sourceStart,
+        sourceEnd: sourceEnd,
+        quote: excerptForText(trimmed),
+      ),
+      createdAt: DateTime.now(),
+      note: note.trim(),
+    );
+    try {
+      await AdaptiveAnnotationStore.save(documentId, annotation);
+      if (mounted) _showMessage(strings['adaptive_note_saved']);
+    } catch (_) {
+      if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
+    }
+  }
+
+  Future<void> _speakCustomSelection(String text, int pageNumber) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final settings = ref.read(settingsControllerProvider);
+    final engine = ref.read(speechEngineProvider);
+    _autoContinue = false;
+    setState(() => _speechPage = pageNumber);
+    await engine.speak(
+      trimmed,
+      prefetch: settings.ttsPreload,
+      title: widget.title,
+      subtitle: '${context.strings['page']} ${toPersianDigits('$pageNumber')}',
+      rate: settings.speechRate,
+    );
+  }
+
   Future<void> _createQuoteCardFromSelection(
     PdfTextSelectionDelegate delegate, {
     VoidCallback? dismissMenu,
@@ -736,6 +944,51 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               .withValues(alpha: pdfHighlightPaintAlpha);
         for (final rect in highlight.rects) {
           canvas.drawRect(denormalizePdfRect(pageRect, rect), paint);
+        }
+      }
+    }
+    if (_focusText != null &&
+        _focusPage == page.pageNumber &&
+        _focusNormRects.isNotEmpty) {
+      final fill = Paint()
+        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.24);
+      final stroke = Paint()
+        ..color = const Color(0xFF0284C7).withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6;
+      for (final rect in _focusNormRects) {
+        final box = denormalizePdfRect(pageRect, rect);
+        canvas.drawRect(box, fill);
+        canvas.drawRect(box, stroke);
+      }
+    }
+    if (_speech.isBusy && _speechPage == page.pageNumber) {
+      final spoken = _spokenMaps[page.pageNumber];
+      if (spoken != null) {
+        final chunkRects = spoken.rectsForChunk(_speech.activeChunk);
+        if (chunkRects.isNotEmpty) {
+          final chunkPaint = Paint()
+            ..color = const Color(0xFF38BDF8).withValues(alpha: 0.20);
+          for (final rect in chunkRects) {
+            canvas.drawRect(denormalizePdfRect(pageRect, rect), chunkPaint);
+          }
+        }
+        final wordRects = spoken.rectsForWordRange(
+          _speech.activeWordStart,
+          _speech.activeWordEnd,
+        );
+        if (wordRects.isNotEmpty) {
+          final wordFill = Paint()
+            ..color = const Color(0xFFFACC15).withValues(alpha: 0.44);
+          final wordStroke = Paint()
+            ..color = const Color(0xFFEAB308).withValues(alpha: 0.90)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5;
+          for (final rect in wordRects) {
+            final box = denormalizePdfRect(pageRect, rect);
+            canvas.drawRect(box, wordFill);
+            canvas.drawRect(box, wordStroke);
+          }
         }
       }
     }
@@ -956,6 +1209,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _pageTexts.removeWhere((page, _) => page != _page);
     _rawPageTexts.removeWhere((page, _) => page != _page);
     _ocrCache.removeWhere((page, _) => page != _page);
+    _spokenMaps.removeWhere((page, _) => page != _page);
   }
 
   Future<void> _openDocument() async {
@@ -1013,6 +1267,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _ocrSelectionPage = 0;
         _ocrDragBaseRect = null;
         _ocrDragAccum = Offset.zero;
+        _spokenMaps.clear();
+        _speechPage = 0;
+        _focusText = null;
+        _focusPage = 0;
+        _focusNormRects = const [];
       });
       if (previous != null && !identical(previous, document)) {
         previous.dispose();
@@ -1062,6 +1321,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _pageTexts.clear();
     _rawPageTexts.clear();
     _ocrCache.clear();
+    _spokenMaps.clear();
     _document?.dispose();
     _speechEngine.stop();
     super.dispose();
@@ -1093,6 +1353,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final chromeChanged =
         _speech.isBusy != next.isBusy ||
         _speech.isPaused != next.isPaused ||
+        _speech.activeChunk != next.activeChunk ||
+        _speech.chunkIndex != next.chunkIndex ||
+        _speech.activeWordStart != next.activeWordStart ||
+        _speech.activeWordEnd != next.activeWordEnd ||
+        _speech.rate != next.rate ||
         _speech.message != next.message ||
         _speech.error != next.error;
     if (_reflow || chromeChanged) {
@@ -1129,21 +1394,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     _advancing = true;
     await _jumpToPage(next, announce: false);
-    final text = await _ensurePageText(next);
+    final spoken = await _ensureSpokenPage(next);
     _advancing = false;
     if (!mounted || !_autoContinue) return;
 
-    if (text.trim().isEmpty) {
+    if (spoken.isEmpty) {
       unawaited(_continueToNextPage());
       return;
     }
+    final settings = ref.read(settingsControllerProvider);
+    setState(() => _speechPage = next);
     await ref
         .read(speechEngineProvider)
         .speak(
-          text,
-          prefetch: ref.read(settingsControllerProvider).ttsPreload,
+          spoken.text,
+          prefetch: settings.ttsPreload,
           title: widget.title,
           subtitle: '${context.strings['page']} ${toPersianDigits('$next')}',
+          rate: settings.speechRate,
         );
   }
 
@@ -1240,6 +1508,67 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return buffer.toString().trim();
   }
 
+  Future<PdfSpokenPageMap> _ensureSpokenPage(int page) async {
+    final cached = _spokenMaps.remove(page);
+    if (cached != null && !cached.isEmpty) {
+      _spokenMaps[page] = cached;
+      return cached;
+    }
+    final document = _document;
+    if (document == null || page < 1 || page > _pageCount) {
+      return PdfSpokenPageMap(
+        pageNumber: page,
+        text: '',
+        source: AdaptivePageSource.fallback,
+        lineSpans: const [],
+      );
+    }
+
+    PdfSpokenPageMap? built;
+    try {
+      final data = await _speechExtractor.extractPage(
+        document,
+        page,
+        isCancelled: () => !mounted || !identical(document, _document),
+      );
+      if (data.hasText) {
+        built = buildSpokenPageFromAdaptive(data);
+      }
+    } catch (_) {}
+
+    if ((built == null || built.isEmpty) && mounted) {
+      final ocr = _ocrCache[page] ?? await _ensurePageOcr(page);
+      if (ocr != null && ocr.words.isNotEmpty) {
+        built = buildSpokenPageFromOcr(page, ocr);
+      }
+    }
+
+    if (built == null || built.isEmpty) {
+      final fallbackText = normalizeForSpeech(await _ensurePageText(page));
+      built = PdfSpokenPageMap(
+        pageNumber: page,
+        text: fallbackText,
+        source: AdaptivePageSource.text,
+        lineSpans: const [],
+      );
+    }
+
+    if (mounted && identical(document, _document)) {
+      if (!built.isEmpty && !_pageTexts.containsKey(page)) {
+        _pageTexts[page] = built.text;
+        while (_pageTexts.length > 8) {
+          _pageTexts.remove(_pageTexts.keys.first);
+        }
+      }
+      _spokenMaps.remove(page);
+      _spokenMaps[page] = built;
+      while (_spokenMaps.length > 6) {
+        _spokenMaps.remove(_spokenMaps.keys.first);
+      }
+    }
+    return built;
+  }
+
   Future<void> _toggleSpeech() async {
     final engine = ref.read(speechEngineProvider);
     if (_speech.isBusy) {
@@ -1248,23 +1577,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
 
-    final text = await _ensurePageText(_page);
+    final spoken = await _ensureSpokenPage(_page);
     if (!mounted) return;
-    if (text.trim().isEmpty) {
+    if (spoken.isEmpty) {
       _showMessage(context.strings['reader_no_text']);
       return;
     }
 
     final settings = ref.read(settingsControllerProvider);
     _autoContinue = settings.autoAdvancePages;
+    setState(() => _speechPage = _page);
     unawaited(
       engine.speak(
-        text,
+        spoken.text,
         prefetch: settings.ttsPreload,
         title: widget.title,
         subtitle: '${context.strings['page']} ${toPersianDigits('$_page')}',
+        rate: settings.speechRate,
       ),
     );
+  }
+
+  Future<void> _cycleSpeechRate() async {
+    const speeds = [0.75, 1.0, 1.25, 1.5];
+    final current = ref.read(settingsControllerProvider).speechRate;
+    var next = speeds.first;
+    for (var i = 0; i < speeds.length; i++) {
+      if ((current - speeds[i]).abs() < 0.06) {
+        next = speeds[(i + 1) % speeds.length];
+        break;
+      }
+    }
+    await ref.read(settingsControllerProvider.notifier).setSpeechRate(next);
+    await ref.read(speechEngineProvider).setRate(next);
   }
 
   Future<void> _togglePause() async {
@@ -1617,6 +1962,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       case _ReaderMenuAction.contrast:
         await controller.toggleHighContrastPdf();
         return;
+      case _ReaderMenuAction.fitWidth:
+        await _applyPdfFitWidth();
+        return;
+      case _ReaderMenuAction.resetView:
+        await _resetPdfToNormalView();
+        return;
       case _ReaderMenuAction.summarize:
         await _showSummary(rest: false);
         return;
@@ -1774,6 +2125,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       value: _ReaderMenuAction.contrast,
                       checked: settings.highContrastPdf,
                       child: Text(strings['reader_high_contrast']),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.fitWidth,
+                      child: ListTile(
+                        leading: const Icon(Icons.fit_screen_rounded),
+                        title: Text(strings['pdf_fit_width']),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.resetView,
+                      child: ListTile(
+                        leading: const Icon(Icons.visibility_rounded),
+                        title: Text(strings['pdf_reset_view']),
+                      ),
                     ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
@@ -2007,10 +2372,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               child: Builder(
                 builder: (context) {
                   final parsed = _ocrCache[_ocrSelectionPage]!;
-                  final preview = buildOcrSelection(
-                    parsed,
-                    _ocrSelection!,
-                  ).text;
+                  final ocrData = buildOcrSelection(parsed, _ocrSelection!);
+                  final preview = ocrData.text;
                   return PdfOcrSelectionBar(
                     strings: strings,
                     color: _highlightColor,
@@ -2020,6 +2383,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     onCustomColor: _pickOcrHighlightColor,
                     onSave: () => unawaited(_commitOcrSelection()),
                     onCancel: _clearOcrSelection,
+                    onMagnify: () => unawaited(
+                      _openFocusCardForOcr(
+                        pageNumber: _ocrSelectionPage,
+                        text: preview,
+                        rects: ocrData.rects,
+                      ),
+                    ),
+                    onReadAloud: () => unawaited(
+                      _speakCustomSelection(preview, _ocrSelectionPage),
+                    ),
+                    onAddNote: () => unawaited(
+                      _addNoteFromText(page: _ocrSelectionPage, text: preview),
+                    ),
                     onLookupMeaning: () {
                       final box = _contentStackKey.currentContext
                           ?.findRenderObject() as RenderBox?;
@@ -2057,10 +2433,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       ? _SelectionToolbarPill(
                           key: const ValueKey('selection_toolbar_pill'),
                           palette: palette,
+                          magnifyLabel: strings['pdf_focus_card_action'],
                           meaningLabel: strings['word_meaning_action'],
+                          noteLabel: strings['adaptive_note_add'],
                           quoteLabel: strings['highlight_create_short'],
                           highlightLabel: strings['pdf_highlight_short'],
                           closeTooltip: strings['close'],
+                          onMagnify: () => unawaited(
+                            _openFocusCardFromSelection(
+                              _pdfController.textSelectionDelegate,
+                            ),
+                          ),
                           onLookupMeaning: () {
                             final size = MediaQuery.sizeOf(context);
                             unawaited(
@@ -2074,6 +2457,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               ),
                             );
                           },
+                          onAddNote: () => unawaited(
+                            _addNoteFromSelectionDelegate(
+                              _pdfController.textSelectionDelegate,
+                            ),
+                          ),
                           onQuoteCard: () => unawaited(
                             _createQuoteCardFromSelection(
                               _pdfController.textSelectionDelegate,
@@ -2100,6 +2488,64 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             ),
           ),
         ),
+        if (!_reflow && _focusText != null)
+          Positioned.fill(
+            child: PdfFocusCard(
+              text: _focusText!,
+              pageNumber: _focusPage,
+              palette: palette,
+              strings: strings,
+              fa: settings.language == AppLanguage.fa,
+              fontFamily: settings.readerFontFamily,
+              initialFontSize: (settings.fontScale * 18.0).clamp(22.0, 36.0),
+              normalizedSelectionY: _focusAnchorY,
+              onClose: _clearFocusCard,
+              onReadAloud: () => unawaited(
+                _speakCustomSelection(_focusText!, _focusPage),
+              ),
+              onAddNote: () => unawaited(
+                _addNoteFromText(page: _focusPage, text: _focusText!),
+              ),
+              onHighlight: _focusNormRects.isEmpty
+                  ? null
+                  : () async {
+                      final text = _focusText;
+                      final pageNum = _focusPage;
+                      final rects = _focusNormRects;
+                      if (text == null) return;
+                      final color = await showPdfHighlightColorSheet(
+                        context: context,
+                        strings: strings,
+                        initialColor: _highlightColor,
+                        previewText: text,
+                      );
+                      if (color == null || !mounted) return;
+                      final saved = await _saveNewHighlight(
+                        pageNumber: pageNum,
+                        rects: rects,
+                        text: text,
+                        color: color,
+                      );
+                      if (!mounted) return;
+                      if (saved) {
+                        setState(() => _highlightColor = color);
+                        _showMessage(strings['pdf_highlight_saved']);
+                      } else {
+                        _showMessage(strings['pdf_highlight_save_failed']);
+                      }
+                    },
+              onLookupMeaning: () {
+                final size = MediaQuery.sizeOf(context);
+                unawaited(
+                  _lookupWordMeaning(
+                    rawSelection: _focusText!,
+                    anchor: Offset(size.width / 2, size.height * 0.5),
+                    contextText: _pageTexts[_focusPage],
+                  ),
+                );
+              },
+            ),
+          ),
         if (_meaningWord != null && _meaningAnchor != null)
           Positioned.fill(
             child: WordMeaningOverlay(
@@ -2300,11 +2746,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         customizeContextMenuItems: (params, items) {
           if (!params.textSelectionDelegate.hasSelectedText) return;
           final strings = context.strings;
+          final box = _contentStackKey.currentContext?.findRenderObject()
+              as RenderBox?;
+          final viewH = box?.size.height ?? MediaQuery.sizeOf(context).height;
+          final anchorY = box != null && viewH > 0
+              ? (box.globalToLocal(params.anchorA).dy / viewH).clamp(0.0, 1.0)
+              : 0.5;
           items.insert(
             0,
             ContextMenuButtonItem(
               label: strings['highlight_create'],
               onPressed: () => _createQuoteCardFromSelection(
+                params.textSelectionDelegate,
+                dismissMenu: params.dismissContextMenu,
+              ),
+            ),
+          );
+          items.insert(
+            0,
+            ContextMenuButtonItem(
+              label: strings['adaptive_note_add'],
+              onPressed: () => _addNoteFromSelectionDelegate(
                 params.textSelectionDelegate,
                 dismissMenu: params.dismissContextMenu,
               ),
@@ -2339,6 +2801,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   ),
                 );
               },
+            ),
+          );
+          items.insert(
+            0,
+            ContextMenuButtonItem(
+              label: strings['pdf_focus_card_action'],
+              onPressed: () => _openFocusCardFromSelection(
+                params.textSelectionDelegate,
+                anchorY: anchorY,
+                dismissMenu: params.dismissContextMenu,
+              ),
             ),
           );
         },
@@ -2410,6 +2883,29 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _applyPdfFitWidth() async {
+    const fitWidthScale = 24 / 18; // Maps to 1.0x via pdfZoomFactorForFontScale.
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .setReaderTypography(fontScale: fitWidthScale);
+    await _applyPdfZoom(fontScale: fitWidthScale);
+  }
+
+  Future<void> _resetPdfToNormalView() async {
+    _clearFocusCard();
+    await ref.read(settingsControllerProvider.notifier).resetPdfAppearance();
+    if (!mounted) return;
+    setState(() {
+      _reflow = false;
+      _reflowOnPdfTypography = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_reflow) {
+        unawaited(_applyPdfZoom(fontScale: 24 / 18));
+      }
+    });
+  }
+
   Future<void> _openPdfSettingsSheet() async {
     if (!mounted) return;
     final settings = ref.read(settingsControllerProvider);
@@ -2432,6 +2928,49 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onMargin: _onPdfMarginChanged,
       onFontFamily: _onPdfFontFamilyChanged,
       onTheme: _onPdfThemeChanged,
+      onBrightness: (value) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setPdfVisuals(brightness: value),
+        );
+      },
+      onContrast: (value) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setPdfVisuals(contrast: value),
+        );
+      },
+      onRulerHeight: (value) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setPdfVisuals(rulerHeightFraction: value),
+        );
+      },
+      onSpeechRate: (value) {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).setSpeechRate(value),
+        );
+        unawaited(ref.read(speechEngineProvider).setRate(value));
+      },
+      onResetPdfView: () => unawaited(_resetPdfToNormalView()),
+      onResetSettings: () {
+        _clearFocusCard();
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).resetReadingSettings(),
+        );
+        unawaited(ref.read(speechEngineProvider).setRate(1.0));
+        if (mounted) {
+          setState(() => _reflowOnPdfTypography = false);
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_reflow) {
+            unawaited(_applyPdfZoom(fontScale: 24 / 18));
+          }
+        });
+      },
     );
   }
 
@@ -2651,6 +3190,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ref.read(settingsControllerProvider.notifier).setTheme(theme),
         );
       },
+      setSpeechRate: (rate) {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).setSpeechRate(rate),
+        );
+        unawaited(ref.read(speechEngineProvider).setRate(rate));
+      },
+      resetSettings: () {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).resetReadingSettings(),
+        );
+        unawaited(ref.read(speechEngineProvider).setRate(1.0));
+      },
     );
 
     return AdaptiveReaderView(
@@ -2689,6 +3240,102 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
+  Widget _buildAudioStrip(
+    AppSettings settings,
+    ReaderPalette palette,
+    AppStrings strings,
+    bool fa,
+  ) {
+    final engine = ref.read(speechEngineProvider);
+    final total = _speech.totalChunks;
+    final current = total > 0 ? (_speech.chunkIndex + 1).clamp(1, total) : 0;
+    String numStr(num value) {
+      final text = value is int || value == value.roundToDouble()
+          ? value.round().toString()
+          : value.toStringAsFixed(value == 0.75 || value == 1.25 ? 2 : 1);
+      return fa ? toPersianDigits(text) : text;
+    }
+
+    final partText = total > 1
+        ? '${strings['reader_tts_chunk']} ${numStr(current)} ${strings['of']} ${numStr(total)} · '
+        : '';
+    final syncNote = _speech.source == SpeechSource.device
+        ? strings['pdf_tts_device_word_note']
+        : strings['pdf_tts_neural_sentence_note'];
+    final hasPrev = _speech.chunkIndex > 0;
+    final hasNext = total > 0 && _speech.chunkIndex + 1 < total;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: palette.background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.divider),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.graphic_eq_rounded, size: 18, color: palette.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '$partText$syncNote',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Vazirmatn',
+                fontSize: 12.5,
+                color: palette.mutedText,
+              ),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: strings['pdf_tts_prev_part'],
+            onPressed: hasPrev ? () => unawaited(engine.skipPrevious()) : null,
+            icon: const Icon(Icons.skip_previous_rounded, size: 22),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: _speech.isPaused
+                ? strings['reader_tts_resume']
+                : strings['reader_tts_pause'],
+            onPressed: _speech.isPreparing ? null : _togglePause,
+            icon: Icon(
+              _speech.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              size: 24,
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: strings['pdf_tts_next_part'],
+            onPressed: hasNext ? () => unawaited(engine.skipNext()) : null,
+            icon: const Icon(Icons.skip_next_rounded, size: 22),
+          ),
+          ActionChip(
+            visualDensity: VisualDensity.compact,
+            label: Text(
+              '${numStr(settings.speechRate)}x',
+              style: const TextStyle(
+                fontFamily: 'Vazirmatn',
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            tooltip: strings['pdf_tts_speed'],
+            onPressed: _cycleSpeechRate,
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: strings['reader_tts_stop'],
+            onPressed: _toggleSpeech,
+            icon: const Icon(Icons.stop_rounded, size: 22),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBottomBar(
     AppSettings settings,
     ReaderPalette palette,
@@ -2698,6 +3345,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final pageLabel = fa
         ? '${strings['page']} ${toPersianDigits('$_page')} ${strings['of']} ${toPersianDigits('$_pageCount')}'
         : '${strings['page']} $_page ${strings['of']} $_pageCount';
+    final hasVisualFilters =
+        settings.invertPdf ||
+        settings.highContrastPdf ||
+        settings.pdfBrightness.abs() > 0.01 ||
+        (settings.pdfContrast - 1.0).abs() > 0.01 ||
+        settings.showReadingRuler;
 
     return SafeArea(
       top: false,
@@ -2714,6 +3367,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_speech.isBusy)
+                  _buildAudioStrip(settings, palette, strings, fa),
                 Row(
                   children: [
                     IconButton.filledTonal(
@@ -2816,16 +3471,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       ] else ...[
                         IconButton.outlined(
                           key: const ValueKey('pdf_font_decrease_bottom'),
-                          onPressed: () => _stepPdfFontScale(-0.1),
-                          tooltip: strings['reader_font_smaller'],
-                          icon: const Icon(Icons.text_decrease_rounded),
+                          onPressed: () => _stepPdfFontScale(-0.15),
+                          tooltip: strings['pdf_zoom_out'],
+                          icon: const Icon(Icons.zoom_out_rounded),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_fit_width_bottom'),
+                          onPressed: _applyPdfFitWidth,
+                          tooltip: strings['pdf_fit_width'],
+                          icon: const Icon(Icons.fit_screen_rounded),
                         ),
                         const SizedBox(width: 4),
                         IconButton.outlined(
                           key: const ValueKey('pdf_font_increase_bottom'),
-                          onPressed: () => _stepPdfFontScale(0.1),
-                          tooltip: strings['reader_font_larger'],
-                          icon: const Icon(Icons.text_increase_rounded),
+                          onPressed: () => _stepPdfFontScale(0.15),
+                          tooltip: strings['pdf_zoom_in'],
+                          icon: const Icon(Icons.zoom_in_rounded),
                         ),
                         const SizedBox(width: 4),
                         IconButton.outlined(
@@ -2841,11 +3503,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         ),
                         const SizedBox(width: 4),
                         IconButton.outlined(
+                          onPressed: _togglePdfPageBookmark,
+                          tooltip: strings['adaptive_bookmark_add'],
+                          icon: const Icon(Icons.bookmark_add_outlined),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
                           key: const ValueKey('pdf_settings_button_bottom'),
                           onPressed: _openPdfSettingsSheet,
                           tooltip: strings['adaptive_settings'],
                           icon: const Icon(Icons.tune_rounded),
                         ),
+                        if (hasVisualFilters) ...[
+                          const SizedBox(width: 4),
+                          IconButton.outlined(
+                            key: const ValueKey('pdf_reset_view_bottom'),
+                            onPressed: _resetPdfToNormalView,
+                            tooltip: strings['pdf_reset_view'],
+                            icon: const Icon(Icons.visibility_rounded),
+                          ),
+                        ],
                       ],
                       const SizedBox(width: 8),
                       if (_speech.isPlaying) ...[
@@ -3001,22 +3678,30 @@ class _SelectionToolbarPill extends StatelessWidget {
   const _SelectionToolbarPill({
     super.key,
     required this.palette,
+    required this.magnifyLabel,
     required this.meaningLabel,
+    required this.noteLabel,
     required this.quoteLabel,
     required this.highlightLabel,
     required this.closeTooltip,
+    required this.onMagnify,
     required this.onLookupMeaning,
+    required this.onAddNote,
     required this.onQuoteCard,
     required this.onHighlight,
     required this.onClear,
   });
 
   final ReaderPalette palette;
+  final String magnifyLabel;
   final String meaningLabel;
+  final String noteLabel;
   final String quoteLabel;
   final String highlightLabel;
   final String closeTooltip;
+  final VoidCallback onMagnify;
   final VoidCallback onLookupMeaning;
+  final VoidCallback onAddNote;
   final VoidCallback onQuoteCard;
   final VoidCallback onHighlight;
   final VoidCallback onClear;
@@ -3043,18 +3728,18 @@ class _SelectionToolbarPill extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             _SelectionToolbarAction(
-              icon: Icons.auto_awesome_rounded,
-              label: meaningLabel,
+              icon: Icons.zoom_in_rounded,
+              label: magnifyLabel,
               color: palette.accent,
               fontWeight: FontWeight.w700,
-              onTap: onLookupMeaning,
+              onTap: onMagnify,
             ),
             divider,
             _SelectionToolbarAction(
-              icon: Icons.format_quote_rounded,
-              label: quoteLabel,
+              icon: Icons.auto_awesome_rounded,
+              label: meaningLabel,
               color: palette.text,
-              onTap: onQuoteCard,
+              onTap: onLookupMeaning,
             ),
             divider,
             _SelectionToolbarAction(
@@ -3062,6 +3747,20 @@ class _SelectionToolbarPill extends StatelessWidget {
               label: highlightLabel,
               color: palette.text,
               onTap: onHighlight,
+            ),
+            divider,
+            _SelectionToolbarAction(
+              icon: Icons.note_add_outlined,
+              label: noteLabel,
+              color: palette.text,
+              onTap: onAddNote,
+            ),
+            divider,
+            _SelectionToolbarAction(
+              icon: Icons.format_quote_rounded,
+              label: quoteLabel,
+              color: palette.text,
+              onTap: onQuoteCard,
             ),
             divider,
             Semantics(

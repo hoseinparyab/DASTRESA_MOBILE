@@ -13,7 +13,8 @@ import 'tts_cache.dart' show TtsException, TtsExceptionKind;
 
 /// Reads text aloud with the private neural voice, preloading the next chunk
 /// while the current one plays. Falls back to the offline OS voice whenever
-/// the network, credentials, or server fail.
+/// the network, credentials, or server fail, and supports speed control,
+/// chunk skipping, and word-level progress on device TTS.
 class NeuralSpeechEngine implements SpeechEngine {
   NeuralSpeechEngine({
     required GradioTtsClient client,
@@ -55,11 +56,18 @@ class NeuralSpeechEngine implements SpeechEngine {
   bool _deviceTtsReady = false;
   SpeechSource _source = SpeechSource.neural;
 
-  /// Device-TTS resume state: the full utterance, the offset at which the
-  /// current utterance started, and the last reported word offset.
-  String? _deviceText;
-  int _deviceBase = 0;
-  int _deviceProgress = 0;
+  double _rate = 1.0;
+  List<TtsChunk> _chunks = const [];
+  int _currentChunkIndex = 0;
+  SpeechSource _lastPreferred = SpeechSource.neural;
+  bool _lastPrefetch = true;
+  String? _lastTitle;
+  String? _lastSubtitle;
+
+  /// Device-TTS progress and pause/resume offsets inside the active chunk.
+  bool _devicePaused = false;
+  int _deviceSubOffset = 0;
+  int _deviceProgressInUtterance = 0;
 
   @override
   SpeechState get state => _state;
@@ -78,6 +86,9 @@ class NeuralSpeechEngine implements SpeechEngine {
     if (completer != null && !completer.isCompleted) completer.complete();
   }
 
+  double _deviceRateForLogical(double rate) =>
+      (0.45 * rate).clamp(0.25, 0.85).toDouble();
+
   @override
   Future<void> speak(
     String text, {
@@ -85,31 +96,59 @@ class NeuralSpeechEngine implements SpeechEngine {
     bool prefetch = true,
     String? title,
     String? subtitle,
+    int startChunkIndex = 0,
+    double? rate,
   }) async {
     await stop();
+    if (rate != null) {
+      _rate = rate.clamp(0.75, 1.50).toDouble();
+    }
     if (title != null && title.isNotEmpty) {
       _audioHandler?.updateNowPlaying(title: title, subtitle: subtitle);
     }
-    final runId = ++_runId;
     final normalized = normalizeForSpeech(text);
     if (normalized.isEmpty) return;
 
     final chunks = chunkText(normalized);
     if (chunks.isEmpty) return;
 
+    _chunks = chunks;
+    _lastPreferred = preferred;
+    _lastPrefetch = prefetch;
+    _lastTitle = title;
+    _lastSubtitle = subtitle;
+
+    final startIndex = startChunkIndex.clamp(0, chunks.length - 1);
+    final runId = ++_runId;
+    await _speakChunksFrom(startIndex, runId);
+  }
+
+  Future<void> _speakChunksFrom(int startIndex, int runId) async {
+    final chunks = _chunks;
+    if (chunks.isEmpty || startIndex < 0 || startIndex >= chunks.length) {
+      return;
+    }
+    _currentChunkIndex = startIndex;
+    _devicePaused = false;
+    _deviceSubOffset = 0;
+    _deviceProgressInUtterance = 0;
+
     _emit(
       SpeechState(
         isPreparing: true,
-        source: SpeechSource.neural,
-        activeChunk: chunks.first,
+        source: _lastPreferred,
+        activeChunk: chunks[startIndex],
+        chunkIndex: startIndex,
+        totalChunks: chunks.length,
+        rate: _rate,
       ),
     );
 
-    if (preferred == SpeechSource.device || !await _client.isConfigured()) {
-      await _speakWithDevice(
-        normalized,
+    if (_lastPreferred == SpeechSource.device || !await _client.isConfigured()) {
+      await _speakChunksWithDevice(
+        startIndex,
         runId,
-        notice: preferred == SpeechSource.neural
+        notice: _lastPreferred == SpeechSource.neural
             ? 'reader_tts_unconfigured'
             : null,
       );
@@ -118,11 +157,11 @@ class NeuralSpeechEngine implements SpeechEngine {
 
     File? current;
     try {
-      current = await _client.synthesizeToFile(chunks.first.text);
+      current = await _client.synthesizeToFile(chunks[startIndex].text);
     } on TtsException catch (error) {
       if (runId != _runId) return;
-      await _speakWithDevice(
-        normalized,
+      await _speakChunksWithDevice(
+        startIndex,
         runId,
         notice: error.kind == TtsExceptionKind.notConfigured
             ? 'reader_tts_unconfigured'
@@ -133,22 +172,26 @@ class NeuralSpeechEngine implements SpeechEngine {
 
     if (runId != _runId) return;
 
-    for (var index = 0; index < chunks.length; index++) {
+    for (var index = startIndex; index < chunks.length; index++) {
       if (runId != _runId) return;
       if (current == null) break;
 
       final chunk = chunks[index];
+      _currentChunkIndex = index;
       _source = SpeechSource.neural;
       _emit(
         SpeechState(
           isPlaying: true,
           source: SpeechSource.neural,
           activeChunk: chunk,
+          chunkIndex: index,
+          totalChunks: chunks.length,
+          rate: _rate,
         ),
       );
 
       Future<File?>? prefetched;
-      if (prefetch && index + 1 < chunks.length) {
+      if (_lastPrefetch && index + 1 < chunks.length) {
         prefetched = _prefetch(chunks[index + 1]);
       }
 
@@ -156,8 +199,8 @@ class NeuralSpeechEngine implements SpeechEngine {
         await _playFile(current, runId);
       } catch (_) {
         if (runId != _runId) return;
-        await _speakWithDevice(
-          normalized.substring(chunk.start),
+        await _speakChunksWithDevice(
+          index,
           runId,
           notice: 'reader_tts_fallback',
         );
@@ -175,8 +218,8 @@ class NeuralSpeechEngine implements SpeechEngine {
           next = await _client.synthesizeToFile(chunks[index + 1].text);
         } on TtsException {
           if (runId != _runId) return;
-          await _speakWithDevice(
-            normalized.substring(chunks[index + 1].start),
+          await _speakChunksWithDevice(
+            index + 1,
             runId,
             notice: 'reader_tts_fallback',
           );
@@ -187,7 +230,8 @@ class NeuralSpeechEngine implements SpeechEngine {
     }
 
     if (runId != _runId) return;
-    _emit(const SpeechState());
+    _chunks = const [];
+    _emit(SpeechState(rate: _rate));
   }
 
   Future<File?> _prefetch(TtsChunk chunk) async {
@@ -203,6 +247,7 @@ class NeuralSpeechEngine implements SpeechEngine {
     _chunkDone = done;
     try {
       await _player.setFilePath(file.path);
+      await _player.setSpeed(_rate);
       if (runId != _runId) {
         await _player.stop();
         return;
@@ -214,79 +259,213 @@ class NeuralSpeechEngine implements SpeechEngine {
     }
   }
 
-  Future<void> _configureDeviceTts() async {
-    if (_deviceTtsReady) return;
-    try {
-      await _deviceTts.setLanguage('fa-IR');
-    } catch (_) {
-      await _deviceTts.setLanguage('fa');
+  Future<void> _configureDeviceTts(int activeRunId) async {
+    if (!_deviceTtsReady) {
+      try {
+        await _deviceTts.setLanguage('fa-IR');
+      } catch (_) {
+        await _deviceTts.setLanguage('fa');
+      }
+      try {
+        await _deviceTts.awaitSpeakCompletion(true);
+        await _deviceTts.setPitch(1.0);
+        await _deviceTts.setVolume(1.0);
+        _deviceTts.setProgressHandler((text, start, end, word) {
+          if (_runId == 0 || _chunks.isEmpty || _devicePaused) return;
+          if (_currentChunkIndex < 0 || _currentChunkIndex >= _chunks.length) {
+            return;
+          }
+          _deviceProgressInUtterance = start;
+          final chunk = _chunks[_currentChunkIndex];
+          final wordStart = (chunk.start + _deviceSubOffset + start)
+              .clamp(chunk.start, chunk.end);
+          final wordEnd = (chunk.start + _deviceSubOffset + end)
+              .clamp(wordStart, chunk.end);
+          if (_state.activeWordStart == wordStart &&
+              _state.activeWordEnd == wordEnd) {
+            return;
+          }
+          _emit(
+            _state.copyWith(
+              activeWordStart: wordStart,
+              activeWordEnd: wordEnd,
+            ),
+          );
+        });
+      } catch (_) {
+        // Some platforms do not support every setting; speaking may still work.
+      }
+      _deviceTtsReady = true;
     }
     try {
-      await _deviceTts.awaitSpeakCompletion(true);
-      await _deviceTts.setSpeechRate(0.45);
-      await _deviceTts.setPitch(1.0);
-      await _deviceTts.setVolume(1.0);
-      _deviceTts.setProgressHandler((text, start, end, word) {
-        _deviceProgress = start;
-      });
-    } catch (_) {
-      // Some platforms do not support every setting; speaking may still work.
-    }
-    _deviceTtsReady = true;
+      if (activeRunId == _runId) {
+        await _deviceTts.setSpeechRate(_deviceRateForLogical(_rate));
+      }
+    } catch (_) {}
   }
 
-  Future<void> _speakWithDevice(
-    String text,
+  Future<void> _speakChunksWithDevice(
+    int startIndex,
     int runId, {
     String? notice,
-    int baseOffset = 0,
-    String? fullText,
+    int initialSubOffset = 0,
   }) async {
+    final chunks = _chunks;
+    if (chunks.isEmpty || startIndex >= chunks.length) return;
     _source = SpeechSource.device;
-    _deviceText = fullText ?? text;
-    _deviceBase = baseOffset;
-    _deviceProgress = 0;
-    _emit(
-      SpeechState(
-        isPreparing: true,
-        source: SpeechSource.device,
-        message: notice,
-      ),
-    );
-    try {
-      await _configureDeviceTts();
+    var firstNotice = notice;
+
+    for (var index = startIndex; index < chunks.length; index++) {
       if (runId != _runId) return;
+      final chunk = chunks[index];
+      _currentChunkIndex = index;
+      _devicePaused = false;
+      final subOffset = index == startIndex
+          ? initialSubOffset.clamp(0, mathMaxZero(chunk.text.length - 1))
+          : 0;
+      _deviceSubOffset = subOffset;
+      _deviceProgressInUtterance = 0;
+
+      final utterText =
+          subOffset == 0 ? chunk.text : chunk.text.substring(subOffset).trim();
+      if (utterText.isEmpty) continue;
+
       _emit(
         SpeechState(
-          isPlaying: true,
+          isPreparing: true,
           source: SpeechSource.device,
-          message: notice,
+          activeChunk: chunk,
+          chunkIndex: index,
+          totalChunks: chunks.length,
+          rate: _rate,
+          message: firstNotice,
         ),
       );
-      await _deviceTts.speak(text);
-      if (runId != _runId) return;
-      _emit(const SpeechState());
-    } catch (error) {
-      if (runId != _runId) return;
-      _emit(
-        SpeechState(
-          source: SpeechSource.device,
-          message: notice,
-          error: error.toString(),
-        ),
+
+      try {
+        await _configureDeviceTts(runId);
+        if (runId != _runId || _devicePaused) return;
+        _emit(
+          SpeechState(
+            isPlaying: true,
+            source: SpeechSource.device,
+            activeChunk: chunk,
+            chunkIndex: index,
+            totalChunks: chunks.length,
+            rate: _rate,
+            message: firstNotice,
+          ),
+        );
+        firstNotice = null;
+        await _deviceTts.speak(utterText);
+        if (runId != _runId || _devicePaused) return;
+      } catch (error) {
+        if (runId != _runId || _devicePaused) return;
+        _chunks = const [];
+        _emit(
+          SpeechState(
+            source: SpeechSource.device,
+            rate: _rate,
+            message: firstNotice,
+            error: error.toString(),
+          ),
+        );
+        return;
+      }
+    }
+
+    if (runId != _runId || _devicePaused) return;
+    _chunks = const [];
+    _emit(SpeechState(rate: _rate));
+  }
+
+  static int mathMaxZero(int v) => v < 0 ? 0 : v;
+
+  @override
+  Future<void> setRate(double rate) async {
+    final nextRate = rate.clamp(0.75, 1.50).toDouble();
+    if ((nextRate - _rate).abs() < 0.005) return;
+    _rate = nextRate;
+    if (!_state.isBusy) {
+      _emit(_state.copyWith(rate: _rate));
+      return;
+    }
+    _emit(_state.copyWith(rate: _rate));
+    if (_source == SpeechSource.neural) {
+      try {
+        await _player.setSpeed(_rate);
+      } catch (_) {}
+      return;
+    }
+    // Restart the active utterance smoothly so Android TextToSpeech picks up
+    // the new rate immediately from the current word.
+    if (_state.isPlaying && !_state.isPaused && _chunks.isNotEmpty) {
+      final chunk = _chunks[_currentChunkIndex];
+      final resumeAt =
+          (_deviceSubOffset + _deviceProgressInUtterance).clamp(0, chunk.text.length);
+      _devicePaused = true;
+      try {
+        await _deviceTts.stop();
+      } catch (_) {}
+      final runId = ++_runId;
+      await _speakChunksWithDevice(
+        _currentChunkIndex,
+        runId,
+        initialSubOffset: resumeAt,
       );
+    } else {
+      try {
+        await _deviceTts.setSpeechRate(_deviceRateForLogical(_rate));
+      } catch (_) {}
     }
   }
 
   @override
+  Future<void> skipToChunk(int chunkIndex) async {
+    if (_chunks.isEmpty) return;
+    final target = chunkIndex.clamp(0, _chunks.length - 1);
+    final chunks = _chunks;
+    final preferred = _lastPreferred;
+    final prefetch = _lastPrefetch;
+    final title = _lastTitle;
+    final subtitle = _lastSubtitle;
+    await stop();
+    if (title != null && title.isNotEmpty) {
+      _audioHandler?.updateNowPlaying(title: title, subtitle: subtitle);
+    }
+    _chunks = chunks;
+    _lastPreferred = preferred;
+    _lastPrefetch = prefetch;
+    _lastTitle = title;
+    _lastSubtitle = subtitle;
+    final runId = ++_runId;
+    await _speakChunksFrom(target, runId);
+  }
+
+  @override
+  Future<void> skipNext() async {
+    if (_chunks.isEmpty) return;
+    if (_currentChunkIndex + 1 >= _chunks.length) return;
+    await skipToChunk(_currentChunkIndex + 1);
+  }
+
+  @override
+  Future<void> skipPrevious() async {
+    if (_chunks.isEmpty) return;
+    final target = _currentChunkIndex > 0 ? _currentChunkIndex - 1 : 0;
+    await skipToChunk(target);
+  }
+
+  @override
   Future<void> pause() async {
-    if (!_state.isPlaying) return;
+    if (!_state.isPlaying || _state.isPaused) return;
+    if (_source == SpeechSource.device) {
+      _devicePaused = true;
+    }
     try {
       if (_source == SpeechSource.neural) {
         await _player.pause();
       } else {
-        // OS TTS pause is unreliable on Android; stop and remember the last
-        // word so [resume] can continue from roughly the same place.
         await _deviceTts.stop();
       }
     } catch (_) {
@@ -302,33 +481,34 @@ class NeuralSpeechEngine implements SpeechEngine {
     if (_source == SpeechSource.neural) {
       try {
         unawaited(_player.play());
-      } catch (_) {
-        // Ignore and let the user stop/restart.
-      }
+      } catch (_) {}
       _emit(_state.copyWith(isPaused: false));
       return;
     }
 
-    final fullText = _deviceText;
-    final start = (_deviceBase + _deviceProgress).clamp(
-      0,
-      fullText?.length ?? 0,
-    );
-    if (fullText == null || start >= fullText.length) {
+    if (_chunks.isEmpty) {
       _emit(_state.copyWith(isPaused: false));
       return;
     }
-    await _speakWithDevice(
-      fullText.substring(start),
-      _runId,
-      baseOffset: start,
-      fullText: fullText,
+    final chunk = _chunks[_currentChunkIndex.clamp(0, _chunks.length - 1)];
+    final offset =
+        (_deviceSubOffset + _deviceProgressInUtterance).clamp(0, chunk.text.length);
+    final runId = ++_runId;
+    await _speakChunksWithDevice(
+      _currentChunkIndex,
+      runId,
+      initialSubOffset: offset,
     );
   }
 
   @override
   Future<void> stop() async {
     _runId++;
+    _devicePaused = false;
+    _chunks = const [];
+    _currentChunkIndex = 0;
+    _deviceSubOffset = 0;
+    _deviceProgressInUtterance = 0;
     _finishChunk();
     try {
       await _player.stop();
@@ -336,8 +516,8 @@ class NeuralSpeechEngine implements SpeechEngine {
     try {
       await _deviceTts.stop();
     } catch (_) {}
-    if (_state.isBusy || _state.isPaused) {
-      _emit(const SpeechState());
+    if (_state.isBusy || _state.isPaused || _state.activeChunk != null) {
+      _emit(SpeechState(rate: _rate));
     }
   }
 
