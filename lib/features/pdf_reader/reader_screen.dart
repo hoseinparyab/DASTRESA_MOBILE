@@ -552,8 +552,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final lookupText = await _extractSelectedTextFromDelegate(delegate);
     dismissMenu?.call();
     if (!mounted || lookupText.isEmpty) return;
-    final pageText =
-        _pageTexts[_page] ??
+    final pageText = _pageTexts[_page] ??
         (_rawPageTexts[_page] != null
             ? _normalizeRawPageText(_rawPageTexts[_page]!)
             : null);
@@ -1549,7 +1548,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     : 'Page ${quote.page}',
               ),
               trailing: IconButton(
-                tooltip: fa ? 'ساخت و اشتراک تصویر' : 'Create and share image',
+                tooltip: fa
+                    ? 'ساخت و اشتراک تصویر'
+                    : 'Create and share image',
                 icon: const Icon(Icons.share_rounded),
                 onPressed: () {
                   shareQuote = true;
@@ -1824,9 +1825,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         onPressed: () => _setChromeVisible(true),
                         tooltip: strings['reader_exit_fullscreen'],
                         style: IconButton.styleFrom(
-                          backgroundColor: palette.surface.withValues(
-                            alpha: 0.78,
-                          ),
+                          backgroundColor:
+                              palette.surface.withValues(alpha: 0.78),
                           side: BorderSide(color: palette.divider, width: 1.1),
                         ),
                         icon: const Icon(Icons.fullscreen_exit_rounded),
@@ -1912,8 +1912,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 180),
-            child:
-                (_chromeVisible &&
+            child: (_chromeVisible &&
                     !_reflow &&
                     _pageKinds.containsKey(_page) &&
                     !_dismissedHints.contains(_page))
@@ -2022,13 +2021,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     onSave: () => unawaited(_commitOcrSelection()),
                     onCancel: _clearOcrSelection,
                     onLookupMeaning: () {
-                      final box =
-                          _contentStackKey.currentContext?.findRenderObject()
-                              as RenderBox?;
+                      final box = _contentStackKey.currentContext
+                          ?.findRenderObject() as RenderBox?;
                       final size = box?.size ?? MediaQuery.sizeOf(context);
-                      final pageContext = parsed.words
-                          .map((w) => w.text)
-                          .join(' ');
+                      final pageContext = parsed.words.map((w) => w.text).join(' ');
                       unawaited(
                         _lookupWordMeaning(
                           rawSelection: preview,
@@ -2187,8 +2183,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     var localAnchor = anchor;
     if (anchorIsGlobal) {
-      final box =
-          _contentStackKey.currentContext?.findRenderObject() as RenderBox?;
+      final box = _contentStackKey.currentContext?.findRenderObject()
+          as RenderBox?;
       if (box != null) {
         localAnchor = box.globalToLocal(anchor);
       }
@@ -2211,15 +2207,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     final targetLanguage = ref.read(settingsControllerProvider).language.code;
     try {
-      final result = await ref
-          .read(wordMeaningProvider)
-          .lookup(
-            WordMeaningRequest(
-              word: cleanedWord,
-              contextSentence: snippet,
-              targetLanguage: targetLanguage,
-            ),
-          );
+      final result = await ref.read(wordMeaningProvider).lookup(
+        WordMeaningRequest(
+          word: cleanedWord,
+          contextSentence: snippet,
+          targetLanguage: targetLanguage,
+        ),
+      );
       if (!mounted || seq != _meaningRequestSeq) return;
       setState(() {
         _meaningLoading = false;
@@ -2265,15 +2259,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
-    final pdfMargin = _chromeVisible
-        ? settings.readerMargin.clamp(8.0, 48.0).toDouble()
-        : 0.0;
+    final pdfMargin =
+        _chromeVisible ? settings.readerMargin.clamp(8.0, 48.0).toDouble() : 0.0;
     Widget viewer = PdfViewer(
       _documentRef ?? PdfDocumentRefDirect(document, autoDispose: false),
       controller: _pdfController,
       params: PdfViewerParams(
         backgroundColor: palette.background,
-        layoutStrategy: SequentialPagesLayout(margin: pdfMargin),
+        layoutStrategy: SequentialPagesLayout(
+          margin: pdfMargin,
+        ),
         imageCacheBudget: _pdfImageBudget,
         maxImageBytesCachedOnMemory: _pdfImageBudget.maximumBytes,
         limitRenderingCache: true,
@@ -2289,7 +2284,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         textSelectionParams: PdfTextSelectionParams(
           showContextMenuAutomatically: true,
           onTextSelectionChange: (selection) {
-            final copyBlocked = _document?.permissions?.allowsCopying == false;
+            final copyBlocked =
+                _document?.permissions?.allowsCopying == false;
             final showFallbackBar = copyBlocked && selection.hasSelectedText;
             if (!mounted || showFallbackBar == _hasActivePdfSelection) return;
             setState(() => _hasActivePdfSelection = showFallbackBar);
@@ -2396,11 +2392,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final documentWidth = layout.documentSize.width;
       if (viewWidth <= 0 || documentWidth <= 0) return;
       final fitWidthZoom = viewWidth / documentWidth;
-      final factor = pdfZoomFactorForFontScale(fontScale ?? settings.fontScale);
+      final factor = pdfZoomFactorForFontScale(
+        fontScale ?? settings.fontScale,
+      );
       final targetZoom = (fitWidthZoom * factor)
           .clamp(pdf.minScale, pdf.maxScale)
           .toDouble();
-      if (targetZoom > 0 && (targetZoom - pdf.currentZoom).abs() > 0.001) {
+      if (targetZoom > 0 &&
+          (targetZoom - pdf.currentZoom).abs() > 0.001) {
         await pdf.setZoom(pdf.centerPosition, targetZoom, duration: duration);
       }
       if (jumpToPage != null) {
@@ -2453,9 +2452,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _onPdfFontScaleChanged(double value) {
     unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(fontScale: value),
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            fontScale: value,
+          ),
     );
     if (_reflowOnPdfTypography) {
       _activateReflowFromPdfTypography();
@@ -2466,27 +2465,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _onPdfLineHeightChanged(double value) {
     unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(lineHeight: value),
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            lineHeight: value,
+          ),
     );
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfFontFamilyChanged(String value) {
     unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(fontFamily: value),
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            fontFamily: value,
+          ),
     );
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfMarginChanged(double value) {
     unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(readerMargin: value),
+      ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            readerMargin: value,
+          ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _reflow) return;
@@ -2502,12 +2501,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final documentId = await _resolveDocumentId();
     if (!mounted || documentId == null) return;
     final strings = context.strings;
-    final existing = (await AdaptiveAnnotationStore.loadForDocument(documentId))
-        .where(
-          (item) =>
-              item.kind == AdaptiveAnnotationKind.bookmark &&
-              item.anchor.sourcePage == _page,
-        );
+    final existing = (await AdaptiveAnnotationStore.loadForDocument(
+      documentId,
+    )).where(
+      (item) =>
+          item.kind == AdaptiveAnnotationKind.bookmark &&
+          item.anchor.sourcePage == _page,
+    );
     if (existing.isNotEmpty) {
       for (final item in existing) {
         await AdaptiveAnnotationStore.remove(documentId, item.id);
@@ -2629,26 +2629,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     final actions = AdaptiveSettingsActions(
-      updateTypography:
-          ({
-            fontScale,
-            lineHeight,
-            paragraphSpacing,
-            readerMargin,
-            fontFamily,
-          }) {
-            unawaited(
-              ref
-                  .read(settingsControllerProvider.notifier)
-                  .setReaderTypography(
-                    fontScale: fontScale,
-                    lineHeight: lineHeight,
-                    paragraphSpacing: paragraphSpacing,
-                    readerMargin: readerMargin,
-                    fontFamily: fontFamily,
-                  ),
-            );
-          },
+      updateTypography: ({
+        fontScale,
+        lineHeight,
+        paragraphSpacing,
+        readerMargin,
+        fontFamily,
+      }) {
+        unawaited(
+          ref.read(settingsControllerProvider.notifier).setReaderTypography(
+                fontScale: fontScale,
+                lineHeight: lineHeight,
+                paragraphSpacing: paragraphSpacing,
+                readerMargin: readerMargin,
+                fontFamily: fontFamily,
+              ),
+        );
+      },
       setTheme: (theme) {
         unawaited(
           ref.read(settingsControllerProvider.notifier).setTheme(theme),
