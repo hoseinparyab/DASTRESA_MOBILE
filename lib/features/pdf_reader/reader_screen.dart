@@ -2414,30 +2414,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted) return;
     final settings = ref.read(settingsControllerProvider);
     final strings = context.strings;
-    await showModalBottomSheet<void>(
+    await showReadingSettingsPanel(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => ReadingSettingsSheet(
-        fixedLayout: true,
-        reflowOnPdfTypography: _reflowOnPdfTypography,
-        onReflowOnPdfTypographyChanged: (enabled) {
-          if (mounted) setState(() => _reflowOnPdfTypography = enabled);
-        },
-        settings: settings,
-        strings: strings,
-        fa: settings.language == AppLanguage.fa,
-        effectiveTheme: _reflowOnPdfTypography
-            ? settings.themeId
-            : effectivePdfTheme(settings),
-        onFontScale: _onPdfFontScaleChanged,
-        onLineHeight: _onPdfLineHeightChanged,
-        onMargin: _onPdfMarginChanged,
-        onFontFamily: _onPdfFontFamilyChanged,
-        onTheme: _onPdfThemeChanged,
-      ),
+      fixedLayout: true,
+      reflowOnPdfTypography: _reflowOnPdfTypography,
+      onReflowOnPdfTypographyChanged: (enabled) {
+        if (mounted) setState(() => _reflowOnPdfTypography = enabled);
+      },
+      settings: settings,
+      strings: strings,
+      fa: settings.language == AppLanguage.fa,
+      effectiveTheme: _reflowOnPdfTypography
+          ? settings.themeId
+          : effectivePdfTheme(settings),
+      onFontScale: _onPdfFontScaleChanged,
+      onLineHeight: _onPdfLineHeightChanged,
+      onMargin: _onPdfMarginChanged,
+      onFontFamily: _onPdfFontFamilyChanged,
+      onTheme: _onPdfThemeChanged,
     );
   }
 
