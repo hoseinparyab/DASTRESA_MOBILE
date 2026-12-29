@@ -124,6 +124,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final LinkedHashMap<String, AdaptivePaginationResult> _sharedPaginationCache =
       LinkedHashMap<String, AdaptivePaginationResult>();
   AdaptiveAnchor? _activeReflowAnchor;
+  Offset? _reflowEntryPosition;
+  AdaptiveAnchor? _reflowEntryAnchor;
+  AdaptiveAnchor? _lastFixedAnchor;
+  ({int page, Rect? rect})? _pendingPdfPosition;
   static const int _maxAdaptivePageCache = 24;
 
   String? _focusText;
@@ -1319,6 +1323,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _adaptivePageCache.clear();
         _sharedPaginationCache.clear();
         _activeReflowAnchor = null;
+        _reflowEntryPosition = null;
+        _reflowEntryAnchor = null;
+        _lastFixedAnchor = null;
+        _pendingPdfPosition = null;
         _pdfVisualZoomFactor = 1.0;
         _speechPage = 0;
         _speechBaseOffset = 0;
@@ -1384,6 +1392,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _handleViewerPageChanged() {
     if (!mounted || _pageCount == 0) return;
+    if (_pendingPdfPosition != null) return;
     final number = _pdfController.pageNumber;
     if (number == null || number < 1 || number > _pageCount) return;
     if (number == _page) return;
@@ -2185,10 +2194,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   onPressed: _loading
                       ? null
                       : () {
-                          setState(() {
-                            _reflow = !_reflow;
-                            _clearWordMeaningState();
-                          });
+                          _setReaderReflow(!_reflow);
                         },
                   tooltip: _reflow
                       ? strings['reader_original']
@@ -2972,7 +2978,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         },
         onViewerReady: (document, controller) {
           if (!mounted || !identical(document, _document)) return;
-          final target = _page.clamp(1, _pageCount == 0 ? 1 : _pageCount);
+          final pending = _pendingPdfPosition;
+          final target = (pending?.page ?? _page)
+              .clamp(1, _pageCount == 0 ? 1 : _pageCount);
           Future<void>.delayed(const Duration(milliseconds: 120), () async {
             if (!mounted ||
                 !identical(document, _document) ||
@@ -2988,8 +2996,28 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 duration: Duration.zero,
                 jumpToPage: target,
               );
+              if (!mounted || _reflow || !controller.isReady) return;
+              final layouts = controller.layout.pageLayouts;
+              final rect = pending?.rect;
+              if (rect != null && target <= layouts.length) {
+                final pageRect = layouts[target - 1];
+                final center = denormalizePdfRect(pageRect, rect).center;
+                final zoom = controller.currentZoom;
+                if (zoom > 0) {
+                  await controller.goToPosition(documentOffset: Offset(
+                    center.dx - controller.viewSize.width / (2 * zoom),
+                    center.dy - controller.viewSize.height / (2 * zoom),
+                  ));
+                }
+              }
+              if (_pendingPdfPosition == pending) {
+                _pendingPdfPosition = null;
+              }
             } catch (_) {
               // The viewer was detached or replaced while navigating.
+              if (_pendingPdfPosition == pending) {
+                _pendingPdfPosition = null;
+              }
             }
           });
         },
@@ -3061,8 +3089,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _clearFocusCard();
     await ref.read(settingsControllerProvider.notifier).resetPdfAppearance();
     if (!mounted) return;
+    if (_reflow) _setReaderReflow(false);
     setState(() {
-      _reflow = false;
       _reflowOnPdfTypography = true;
       _pdfVisualZoomFactor = 1.0;
     });
@@ -3144,18 +3172,80 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
-  void _activateReflowFromPdfTypography() {
-    if (!_reflowOnPdfTypography || _reflow || _loading) return;
+  Rect? _sourceRectForAnchor(AdaptiveAnchor anchor) {
+    final data = _adaptivePageCache[anchor.sourcePage];
+    if (data == null) return null;
+    for (final block in data.blocks) {
+      if (block.id != anchor.blockId) continue;
+      for (final line in block.lines) {
+        if (anchor.blockOffset >= line.start && anchor.blockOffset < line.end) {
+          return line.rect;
+        }
+      }
+      return block.rect;
+    }
+    return null;
+  }
+
+  Offset? _fixedSourcePosition() {
+    if (!_pdfController.isReady) return null;
+    final layouts = _pdfController.layout.pageLayouts;
+    if (_page < 1 || _page > layouts.length) return null;
+    final rect = layouts[_page - 1];
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    final center = _pdfController.centerPosition;
+    return Offset(
+      ((center.dx - rect.left) / rect.width).clamp(0.0, 1.0),
+      ((center.dy - rect.top) / rect.height).clamp(0.0, 1.0),
+    );
+  }
+
+  void _setReaderReflow(bool enabled, {int? originalPage}) {
+    if (!mounted || enabled == _reflow) return;
+    if (enabled) {
+      _reflowEntryPosition = _fixedSourcePosition();
+      final last = _lastFixedAnchor;
+      final rect = last == null ? null : _sourceRectForAnchor(last);
+      final point = _reflowEntryPosition;
+      _reflowEntryAnchor = last != null &&
+              last.sourcePage == _page &&
+              rect != null &&
+              point != null &&
+              rect.inflate(0.03).contains(point)
+          ? last
+          : null;
+      _pendingPdfPosition = null;
+      _activeReflowAnchor = null;
+    } else {
+      final anchor = _activeReflowAnchor;
+      final page = originalPage ?? anchor?.sourcePage ?? _page;
+      _lastFixedAnchor = anchor?.sourcePage == page ? anchor : null;
+      _pendingPdfPosition = (
+        page: page,
+        rect: anchor != null && anchor.sourcePage == page
+            ? _sourceRectForAnchor(anchor)
+            : null,
+      );
+    }
     setState(() {
-      _reflow = true;
+      _reflow = enabled;
+      if (!enabled) _page = _pendingPdfPosition!.page;
       _hasActivePdfSelection = false;
       _clearWordMeaningState();
     });
   }
 
+  void _activateReflowFromPdfTypography() {
+    if (!_reflowOnPdfTypography || _reflow || _loading) return;
+    _setReaderReflow(true);
+  }
+
   void _stepPdfFontScale(double delta) {
     final current = ref.read(settingsControllerProvider).fontScale;
     final next = (current + delta).clamp(0.65, 3.0).toDouble();
+    // The reader's type controls always reflow. Visual zoom has its own
+    // controls, even if the settings sheet previously selected zoom mode.
+    _reflowOnPdfTypography = true;
     _onPdfFontScaleChanged(next);
   }
 
@@ -3311,11 +3401,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _openOriginalFromAdaptive(int page) async {
     if (!mounted) return;
-    setState(() {
-      _reflow = false;
-      _clearWordMeaningState();
-    });
-    await _jumpToPage(page);
+    _setReaderReflow(false, originalPage: page);
+    _scheduleInspectPage(page);
+    _rememberPosition();
   }
 
   Widget _buildReflow(
@@ -3381,6 +3469,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       documentId: _documentId,
       title: widget.title,
       initialPage: _page,
+      initialSourcePosition: _reflowEntryPosition,
+      initialAnchor: _reflowEntryAnchor,
       settings: settings,
       palette: palette,
       highlights: _highlights,
@@ -3613,10 +3703,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                             ? null
                             : (selection) {
                                 final next = selection.first;
-                                setState(() {
-                                  _reflow = next;
-                                  _clearWordMeaningState();
-                                });
+                                _setReaderReflow(next);
                               },
                       ),
                       const SizedBox(width: 8),

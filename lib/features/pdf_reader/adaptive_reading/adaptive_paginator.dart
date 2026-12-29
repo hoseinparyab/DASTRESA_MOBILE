@@ -6,6 +6,45 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/utils/persian_text.dart';
 import 'adaptive_document.dart';
 
+/// Maps a point in the fixed PDF viewport to the nearest source line.
+/// Coordinates use the same normalized, top-left origin as source boxes.
+AdaptiveAnchor? adaptiveAnchorForSourcePosition(
+  AdaptivePageData page,
+  Offset point,
+) {
+  AdaptiveBlock? nearest;
+  var offset = 0;
+  var bestDistance = double.infinity;
+  double distance(Rect rect) {
+    final dx = math.max(0.0, math.max(rect.left - point.dx, point.dx - rect.right));
+    final dy = math.max(0.0, math.max(rect.top - point.dy, point.dy - rect.bottom));
+    return dx * dx * page.width * page.width +
+        dy * dy * page.height * page.height;
+  }
+
+  for (final block in page.blocks) {
+    if (block.text.isEmpty) continue;
+    if (block.lines.isNotEmpty) {
+      for (final line in block.lines) {
+        final d = distance(line.rect);
+        if (d < bestDistance) {
+          bestDistance = d;
+          nearest = block;
+          offset = line.start.clamp(0, block.text.length);
+        }
+      }
+    } else if (block.rect != null) {
+      final d = distance(block.rect!);
+      if (d < bestDistance) {
+        bestDistance = d;
+        nearest = block;
+        offset = 0;
+      }
+    }
+  }
+  return nearest == null ? null : anchorForBlock(nearest, blockOffset: offset);
+}
+
 /// Thrown when pagination is superseded by a newer layout or settings change.
 class AdaptivePaginationCancelled implements Exception {
   const AdaptivePaginationCancelled();
@@ -334,11 +373,13 @@ _MeasuredBlock _measureBlock({
       if (i == 0) {
         starts.add(0);
       } else {
-        final x = rtl ? metric.left + metric.width - 0.5 : metric.left + 0.5;
-        final offset = painter
-            .getPositionForOffset(Offset(x, top + metric.height / 2))
-            .offset
-            .clamp(0, text.length);
+        // A visual edge can be in the middle of a logical run in BiDi text.
+        // Ask the paragraph for the logical boundary of the hit line.
+        final hit = painter.getPositionForOffset(Offset(
+          metric.left + metric.width / 2,
+          top + metric.height / 2,
+        ));
+        final offset = painter.getLineBoundary(hit).start.clamp(0, text.length);
         if (offset <= starts.last) {
           usable = false;
           break;
@@ -357,8 +398,12 @@ _MeasuredBlock _measureBlock({
       var guard = 0;
       while (cursor < text.length && guard < metrics.length + 4) {
         final range = painter.getLineBoundary(TextPosition(offset: cursor));
-        if (range.end <= cursor) break;
+        if (range.end < cursor) break;
         cursor = range.end;
+        if (cursor < text.length && text.codeUnitAt(cursor) == 0x0A) {
+          cursor++;
+        }
+        if (cursor <= starts.last) break;
         if (cursor < text.length) starts.add(cursor);
         guard++;
       }

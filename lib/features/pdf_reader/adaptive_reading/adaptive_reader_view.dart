@@ -68,6 +68,8 @@ class AdaptiveReaderView extends StatefulWidget {
     this.documentId,
     required this.title,
     required this.initialPage,
+    this.initialSourcePosition,
+    this.initialAnchor,
     required this.settings,
     required this.palette,
     this.highlights = const [],
@@ -95,6 +97,9 @@ class AdaptiveReaderView extends StatefulWidget {
 
   /// Original PDF page to open at when entering adaptive mode.
   final int initialPage;
+  /// Normalized position in the original page when entering reflow.
+  final Offset? initialSourcePosition;
+  final AdaptiveAnchor? initialAnchor;
   final AppSettings settings;
   final ReaderPalette palette;
   final List<PdfHighlight> highlights;
@@ -477,7 +482,14 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       }
       if (cancelled()) return;
       _pages[pageNumber] = data;
-      widget.sharedPageCache?[pageNumber] = data;
+      final shared = widget.sharedPageCache;
+      if (shared != null) {
+        shared.remove(pageNumber);
+        shared[pageNumber] = data;
+        while (shared.length > 24) {
+          shared.remove(shared.keys.first);
+        }
+      }
       _contentVersion++;
       _paginationCache.clear();
       _hiddenHeaderFooterIds = detectRunningHeaderFooterBlockIds(_pages.values);
@@ -553,7 +565,8 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     final width = math.min(available, maxWidth);
     final height = math.max(80.0, size.height - verticalPadding * 2);
     return AdaptiveLayout(
-      fontSize: (18.0 * settings.fontScale).clamp(12.0, 88.0),
+      fontSize: MediaQuery.textScalerOf(context)
+          .scale((18.0 * settings.fontScale).clamp(12.0, 88.0)),
       lineHeight: settings.lineHeight.clamp(1.2, 3.2),
       paragraphSpacing: settings.paragraphSpacing.clamp(4.0, 64.0),
       fontFamily: settings.readerFontFamily,
@@ -646,7 +659,13 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       return;
     }
 
-    AdaptiveAnchor? desired = _anchor;
+    AdaptiveAnchor? desired = _anchor ?? widget.initialAnchor;
+    final point = widget.initialSourcePosition;
+    if (desired == null && point != null) {
+      final page = _pages[widget.initialPage];
+      if (page == null) return;
+      desired = adaptiveAnchorForSourcePosition(page, point);
+    }
     if (desired == null &&
         _savedAnchor != null &&
         _savedAnchor!.sourcePage == widget.initialPage) {
