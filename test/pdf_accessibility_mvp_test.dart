@@ -452,5 +452,194 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('عنوان کتاب تکراری'), findsWidgets);
     });
+
+    test('buildAdaptivePageFromGeometry keeps mixed RTL/LTR blocks and list items separate', () {
+      final page = buildAdaptivePageFromGeometry(
+        pageNumber: 1,
+        pageWidth: 600,
+        pageHeight: 800,
+        pageRtl: true,
+        lines: const [
+          AdaptiveGeometryLine(
+            text: 'دسترسا یک برنامهٔ ساده برای خواندن فایل‌های PDF است. با قابلیت هایلایت، می‌توانید بخش‌های مهم متن را رنگی کنید و بعداً سریع‌تر پیدا کنید.',
+            rect: Rect.fromLTRB(0.10, 0.14, 0.90, 0.165),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'دسته‌های انتخاب را بکشید تا جمله یا چند خط انتخاب شود. رنگ دلخواه را از نوار پایین انتخاب کنید.',
+            rect: Rect.fromLTRB(0.22, 0.17, 0.90, 0.195),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'متن انگلیسی و اعداد',
+            rect: Rect.fromLTRB(0.66, 0.23, 0.90, 0.255),
+            fontHeight: 13.5,
+          ),
+          AdaptiveGeometryLine(
+            text: 'This sample document mixes Persian and English. Flutter 3.50 works with pdfrx 3.7.0',
+            rect: Rect.fromLTRB(0.10, 0.265, 0.90, 0.29),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'and supports text selection across multiple lines.',
+            rect: Rect.fromLTRB(0.10, 0.295, 0.55, 0.32),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'نکته: کتابخانهٔ pdfrx مختصات هر کلمه را برمی‌گرداند و هایلایت روی همان مختصات صفحه رسم',
+            rect: Rect.fromLTRB(0.10, 0.33, 0.90, 0.355),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'می‌شود.',
+            rect: Rect.fromLTRB(0.82, 0.36, 0.90, 0.385),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'فهرست کارها',
+            rect: Rect.fromLTRB(0.75, 0.42, 0.90, 0.445),
+            fontHeight: 13.5,
+          ),
+          AdaptiveGeometryLine(
+            text: '• باز کردن فایل PDF و رفتن به صفحهٔ مورد نظر',
+            rect: Rect.fromLTRB(0.45, 0.455, 0.87, 0.48),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: '• لمس طولانی روی کلمه برای شروع انتخاب',
+            rect: Rect.fromLTRB(0.48, 0.485, 0.87, 0.51),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: '• کشیدن دسته‌ها برای انتخاب جمله یا چند خط',
+            rect: Rect.fromLTRB(0.46, 0.515, 0.87, 0.54),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: '• انتخاب رنگ و ذخیرهٔ هایلایت روی همان صفحه',
+            rect: Rect.fromLTRB(0.44, 0.545, 0.87, 0.57),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'پس از بستن و باز کردن دوبارهٔ فایل، همهٔ هایلایت‌ها سر جای خود باقی می‌مانند. فایل اصلی PDF هرگز تغییر',
+            rect: Rect.fromLTRB(0.10, 0.585, 0.90, 0.61),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'نمی‌کند.',
+            rect: Rect.fromLTRB(0.81, 0.615, 0.90, 0.64),
+            fontHeight: 12,
+          ),
+        ],
+      );
+
+      final englishBlock = page.blocks.firstWhere(
+        (b) => b.text.contains('This sample document'),
+      );
+      expect(englishBlock.rtl, isFalse);
+      expect(englishBlock.text, contains('pdfrx 3.7.0'));
+      expect(englishBlock.text, contains('and supports text selection'));
+      expect(englishBlock.text, isNot(contains('متن انگلیسی و اعداد')));
+      expect(englishBlock.text, isNot(contains('نکته:')));
+
+      final noteBlock = page.blocks.firstWhere(
+        (b) => b.text.contains('نکته:'),
+      );
+      expect(noteBlock.rtl, isTrue);
+      expect(noteBlock.text, contains('pdfrx'));
+      expect(noteBlock.text, contains('می‌شود.'));
+
+      final listBlocks = page.blocks
+          .where((b) => b.type == AdaptiveBlockType.listItem)
+          .toList();
+      expect(listBlocks, hasLength(4));
+      for (final item in listBlocks) {
+        expect(item.text, startsWith('•'));
+      }
+
+      final layout = paginateAdaptiveDocument(
+        sourcePages: [page],
+        layout: const AdaptiveLayout(
+          fontSize: 18,
+          lineHeight: 1.5,
+          paragraphSpacing: 12,
+          fontFamily: 'Vazirmatn',
+          contentWidth: 380,
+          contentHeight: 640,
+          verticalPadding: 16,
+        ),
+      );
+      expect(verifyReflowCoverage([page], layout), isTrue);
+
+      // Even if a PDF draws vector bullets (no bullet glyph in text layer),
+      // short list lines must still split instead of becoming one paragraph.
+      final vectorBulletPage = buildAdaptivePageFromGeometry(
+        pageNumber: 1,
+        pageWidth: 600,
+        pageHeight: 800,
+        pageRtl: true,
+        lines: const [
+          AdaptiveGeometryLine(
+            text: 'فهرست کارها',
+            rect: Rect.fromLTRB(0.75, 0.42, 0.90, 0.445),
+            fontHeight: 13.5,
+          ),
+          AdaptiveGeometryLine(
+            text: 'باز کردن فایل PDF و رفتن به صفحهٔ مورد نظر',
+            rect: Rect.fromLTRB(0.45, 0.455, 0.87, 0.48),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'لمس طولانی روی کلمه برای شروع انتخاب',
+            rect: Rect.fromLTRB(0.48, 0.485, 0.87, 0.51),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'کشیدن دسته‌ها برای انتخاب جمله یا چند خط',
+            rect: Rect.fromLTRB(0.46, 0.515, 0.87, 0.54),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'پس از بستن و باز کردن دوبارهٔ فایل، همهٔ هایلایت‌ها سر جای خود باقی می‌مانند. فایل اصلی PDF هرگز تغییر',
+            rect: Rect.fromLTRB(0.10, 0.56, 0.90, 0.585),
+            fontHeight: 12,
+          ),
+          AdaptiveGeometryLine(
+            text: 'نمی‌کند.',
+            rect: Rect.fromLTRB(0.81, 0.59, 0.90, 0.615),
+            fontHeight: 12,
+          ),
+        ],
+      );
+      expect(vectorBulletPage.blocks.length, greaterThanOrEqualTo(5));
+      expect(
+        vectorBulletPage.blocks.last.text,
+        allOf(
+          contains('پس از بستن و باز کردن دوبارهٔ فایل'),
+          contains('نمی‌کند.'),
+        ),
+      );
+    });
+
+    test('normalizeVisualLineGlyphs preserves LTR tokens, version numbers and PUA bullets inside RTL lines', () {
+      const visualOrder = 'راک pdfrx 3.7.0 اب \uF0B7';
+      final glyphs = <({int code, double left, double top, double right, double bottom})>[
+        for (var i = 0; i < visualOrder.length; i++)
+          (
+            code: visualOrder.codeUnitAt(i),
+            left: 20.0 + i * 8.0,
+            top: 100.0,
+            right: 20.0 + (i + 1) * 8.0,
+            bottom: 112.0,
+          ),
+      ];
+      final normalized = normalizeVisualLineGlyphs(glyphs);
+      expect(normalized, startsWith('•'));
+      expect(normalized, contains('با'));
+      expect(normalized, contains('pdfrx'));
+      expect(normalized, anyOf(contains('3.7.0'), contains('۳.۷.۰')));
+      expect(normalized, isNot(anyOf(contains('0.7.3'), contains('۰.۷.۳'))));
+      expect(normalized, contains('کار'));
+    });
   });
 }

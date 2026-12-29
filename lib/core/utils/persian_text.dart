@@ -675,7 +675,7 @@ String _resolveLine(List<_Glyph> visual) {
       case _Strength.ltr:
         return 2;
       case _Strength.number:
-        return 1;
+        return 2;
       case _Strength.neutral:
         return levels[i];
     }
@@ -735,6 +735,10 @@ String _cleanupExtractedLine(String line) {
   final cleaned = StringBuffer();
   for (final rune in line.runes) {
     if (rune < 0x20 || rune == 0xFEFF) continue;
+    if (rune == 0xF0B7 || rune == 0xF0A7 || rune == 0xF0D8 || rune == 0xF076) {
+      cleaned.writeCharCode(0x2022);
+      continue;
+    }
     if (rune >= 0xE000 && rune <= 0xF8FF) continue;
     cleaned.writeCharCode(rune);
   }

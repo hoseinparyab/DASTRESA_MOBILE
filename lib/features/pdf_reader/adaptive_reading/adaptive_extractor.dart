@@ -771,16 +771,42 @@ AdaptivePageData buildAdaptivePageFromGeometry({
           if (!sameHeading || topDelta > pivot * 1.55) shouldBreak = true;
         } else if (type != previousType) {
           shouldBreak = true;
+        } else if (type == AdaptiveBlockType.listItem &&
+            previousType == AdaptiveBlockType.listItem &&
+            flowMaxWidth > 0 &&
+            previous.width < flowMaxWidth * 0.90 &&
+            _listPrefix.hasMatch(line.text.trimLeft())) {
+          shouldBreak = true;
         } else if (crossingMarginBand &&
             verticalGap > math.max(previous.height, medianFontHeight) * 1.5) {
           shouldBreak = true;
         } else {
+          final previousRtl = isMostlyRtl(previous.text);
+          final lineRtl = isMostlyRtl(line.text);
+          final trimmedLine = line.text.trim();
+          final firstSpace = trimmedLine.indexOf(RegExp(r'\s'));
+          final firstWordLen =
+              firstSpace <= 0 ? trimmedLine.length : firstSpace;
+          final estCharWidth =
+              line.width / math.max(1, trimmedLine.length);
+          final estFirstWordWidth = firstWordLen * estCharWidth;
+          final remainingRoom = flowMaxWidth - previous.width;
+          final isShortIntentionalBreak = flowMaxWidth > 0 &&
+              previous.width < flowMaxWidth * 0.72 &&
+              remainingRoom > estFirstWordWidth * 1.3 + pivot * 0.8;
+
           if (topDelta > pivot * 2.8 ||
               (topDelta > medianAdvance * 1.45 && topDelta > pivot * 1.72)) {
             shouldBreak = true;
-          } else if (previous.width < flowMaxWidth * 0.78 &&
+          } else if (previousRtl != lineRtl &&
+              (_endsSentence(previous.text) ||
+                  previous.width < flowMaxWidth * 0.72)) {
+            shouldBreak = true;
+          } else if (isShortIntentionalBreak) {
+            shouldBreak = true;
+          } else if (previous.width < flowMaxWidth * 0.82 &&
               _endsSentence(previous.text) &&
-              topDelta > medianAdvance * 1.22) {
+              topDelta > medianAdvance * 1.15) {
             shouldBreak = true;
           }
         }
