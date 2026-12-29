@@ -5,6 +5,7 @@ import '../../app/theme/app_theme.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
+import 'accessibility_preset_ui.dart';
 
 /// Opens the guided accessibility preset selector with live Persian preview,
 /// multi-preset combination, single-step undo, and reset.
@@ -211,240 +212,298 @@ class _PresetSelectorSheetState extends State<PresetSelectorSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Live Reading Sample Preview
+                  // Live Reading Sample Preview (compact & iconic)
                   Container(
-                  key: const ValueKey('preset_live_preview'),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: palette.background,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: palette.divider, width: 1.3),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.preview_rounded,
-                            size: 18,
-                            color: palette.accent,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              strings['a11y_preview_title'],
+                    key: const ValueKey('preset_live_preview'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: palette.background,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: palette.divider, width: 1.2),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              activePrimary.icon,
+                              size: 18,
+                              color: palette.accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                activePrimary.label(fa),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'Vazirmatn',
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: palette.text,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              fa
+                                  ? '${toPersianDigits('${(_preview.fontScale * 18).round()}')}px • ${_preview.minTargetDp.round()}dp'
+                                  : '${(_preview.fontScale * 18).round()}px • ${_preview.minTargetDp.round()}dp',
                               style: TextStyle(
                                 fontFamily: 'Vazirmatn',
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
                                 color: palette.mutedText,
                               ),
                             ),
-                          ),
-                          Text(
-                            fa
-                                ? '${toPersianDigits('${(_preview.fontScale * 18).round()}')}px • ${_preview.minTargetDp.round()}dp'
-                                : '${(_preview.fontScale * 18).round()}px • ${_preview.minTargetDp.round()}dp',
-                            style: TextStyle(
-                              fontFamily: 'Vazirmatn',
-                              fontSize: 12.5,
-                              color: palette.mutedText,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Center(
-                        child: FractionallySizedBox(
-                          widthFactor: _preview.readerWidthFactor,
-                          child: Directionality(
-                            textDirection:
-                                fa ? TextDirection.rtl : TextDirection.ltr,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  fa
-                                      ? 'مطالعهٔ آرام و خوانا برای کتاب‌ها و فایل‌های PDF با دسترسی کامل.'
-                                      : 'Calm, readable text for PDFs with adjustable spacing and clear contrast.',
-                                  style: TextStyle(
-                                    fontFamily: 'Vazirmatn',
-                                    fontSize: (_preview.fontScale * 18)
-                                        .clamp(16.0, 32.0),
-                                    height: _preview.lineHeight,
-                                    color: palette.text,
-                                  ),
-                                ),
-                                if (_preview.colorDistinctionMode) ...[
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Center(
+                          child: FractionallySizedBox(
+                            widthFactor: _preview.readerWidthFactor,
+                            child: Directionality(
+                              textDirection:
+                                  fa ? TextDirection.rtl : TextDirection.ltr,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    fa
+                                        ? 'مطالعهٔ آرام و خوانا برای کتاب‌ها و فایل‌های PDF با دسترسی کامل.'
+                                        : 'Calm, readable text for PDFs with adjustable spacing and clear contrast.',
+                                    style: TextStyle(
+                                      fontFamily: 'Vazirmatn',
+                                      fontSize: (_preview.fontScale * 18)
+                                          .clamp(16.0, 32.0),
+                                      height: _preview.lineHeight,
+                                      color: palette.text,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: palette.surface,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: palette.accent,
-                                        width: 1.6,
+                                  ),
+                                  if (_preview.colorDistinctionMode) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: palette.surface,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: palette.accent,
+                                          width: 1.6,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.star_outline_rounded,
+                                            size: 16,
+                                            color: palette.accent,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            fa
+                                                ? 'مهم (تفکیک رنگ + خط‌دور)'
+                                                : 'Important (Label + outline)',
+                                            style: TextStyle(
+                                              fontFamily: 'Vazirmatn',
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: palette.text,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.star_outline_rounded,
-                                          size: 16,
-                                          color: palette.accent,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          fa
-                                              ? 'مهم (تفکیک رنگ + خط‌دور)'
-                                              : 'Important (Label + outline)',
-                                          style: TextStyle(
-                                            fontFamily: 'Vazirmatn',
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: palette.text,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        activePrimary.whyChanged(fa),
-                        style: TextStyle(
-                          fontFamily: 'Vazirmatn',
-                          fontSize: 13,
-                          height: 1.5,
-                          color: palette.mutedText,
+                        const SizedBox(height: 8),
+                        Text(
+                          activePrimary.whyChanged(fa),
+                          style: TextStyle(
+                            fontFamily: 'Vazirmatn',
+                            fontSize: 12.5,
+                            height: 1.45,
+                            color: palette.mutedText,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          OutlinedButton(
-                            key: const ValueKey('preset_preview_font_dec'),
-                            onPressed: () => setState(() {
-                              _preview = _preview.copyWith(
-                                fontScale:
-                                    (_preview.fontScale - 0.15).clamp(1.0, 2.6),
-                              );
-                            }),
-                            child: const Text('A-'),
-                          ),
-                          OutlinedButton(
-                            key: const ValueKey('preset_preview_font_inc'),
-                            onPressed: () => setState(() {
-                              _preview = _preview.copyWith(
-                                fontScale:
-                                    (_preview.fontScale + 0.15).clamp(1.0, 2.6),
-                              );
-                            }),
-                            child: const Text('A+'),
-                          ),
-                          for (final themeOption in const [
-                            ReaderThemeId.paper,
-                            ReaderThemeId.warmGray,
-                            ReaderThemeId.sepia,
-                            ReaderThemeId.cool,
-                            ReaderThemeId.dark,
-                            ReaderThemeId.amberDark,
-                            ReaderThemeId.pureHigh,
-                          ])
-                            ChoiceChip(
-                              key: ValueKey('preset_preview_theme_${themeOption.name}'),
-                              label: Text(_themeLabel(themeOption, strings)),
-                              selected: _preview.themeId == themeOption,
-                              onSelected: (_) => setState(() {
-                                _preview = _preview.copyWith(
+                        const SizedBox(height: 10),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              OutlinedButton(
+                                key: const ValueKey('preset_preview_font_dec'),
+                                onPressed: () => setState(() {
+                                  _preview = _preview.copyWith(
+                                    fontScale: (_preview.fontScale - 0.15)
+                                        .clamp(1.0, 2.6),
+                                  );
+                                }),
+                                child: const Text('A-'),
+                              ),
+                              const SizedBox(width: 6),
+                              OutlinedButton(
+                                key: const ValueKey('preset_preview_font_inc'),
+                                onPressed: () => setState(() {
+                                  _preview = _preview.copyWith(
+                                    fontScale: (_preview.fontScale + 0.15)
+                                        .clamp(1.0, 2.6),
+                                  );
+                                }),
+                                child: const Text('A+'),
+                              ),
+                              const SizedBox(width: 8),
+                              for (final themeOption in const [
+                                ReaderThemeId.paper,
+                                ReaderThemeId.warmGray,
+                                ReaderThemeId.sepia,
+                                ReaderThemeId.cool,
+                                ReaderThemeId.dark,
+                                ReaderThemeId.amberDark,
+                                ReaderThemeId.pureHigh,
+                              ]) ...[
+                                _ThemeColorDotChip(
+                                  key: ValueKey(
+                                    'preset_preview_theme_${themeOption.name}',
+                                  ),
                                   themeId: themeOption,
-                                  invertPdf: !_preview.preserveOriginalImagesInPdf &&
-                                      (themeOption == ReaderThemeId.dark ||
-                                          themeOption == ReaderThemeId.amberDark),
-                                  highContrastPdf: !_preview.preserveOriginalImagesInPdf &&
-                                      (themeOption == ReaderThemeId.pureHigh ||
-                                          themeOption == ReaderThemeId.highContrast),
-                                );
-                              }),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // Skip / Manual option
-                ChoiceChip(
-                  key: const ValueKey('preset_option_custom'),
-                  label: Text(strings['a11y_none_skip']),
-                  selected: _primaryId == 'custom' && _combinedIds.isEmpty,
-                  onSelected: (_) {
-                    _primaryId = 'custom';
-                    _combinedIds.clear();
-                    _recomputePreview();
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                for (final profile in core)
-                  _PresetCard(
-                    profile: profile,
-                    fa: fa,
-                    strings: strings,
-                    isPrimary: _primaryId == profile.id,
-                    isCombined: _combinedIds.contains(profile.id),
-                    canCombine: _primaryId != 'custom' && _primaryId != profile.id,
-                    onSelectPrimary: () => _selectPrimary(profile.id),
-                    onToggleCombine: () => _toggleCombine(profile.id),
-                  ),
-
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const ValueKey('preset_toggle_advanced'),
-                  onPressed: () =>
-                      setState(() => _showAdvanced = !_showAdvanced),
-                  icon: Icon(
-                    _showAdvanced
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                  ),
-                  label: Text(strings['a11y_advanced_presets']),
-                ),
-                if (_showAdvanced) ...[
-                  const SizedBox(height: 10),
-                  for (final profile in advanced)
-                    _PresetCard(
-                      profile: profile,
-                      fa: fa,
-                      strings: strings,
-                      isPrimary: _primaryId == profile.id,
-                      isCombined: _combinedIds.contains(profile.id),
-                      canCombine:
-                          _primaryId != 'custom' && _primaryId != profile.id,
-                      onSelectPrimary: () => _selectPrimary(profile.id),
-                      onToggleCombine: () => _toggleCombine(profile.id),
+                                  label: _themeLabel(themeOption, strings),
+                                  selected: _preview.themeId == themeOption,
+                                  onTap: () => setState(() {
+                                    _preview = _preview.copyWith(
+                                      themeId: themeOption,
+                                      invertPdf:
+                                          !_preview.preserveOriginalImagesInPdf &&
+                                              (themeOption == ReaderThemeId.dark ||
+                                                  themeOption ==
+                                                      ReaderThemeId.amberDark),
+                                      highContrastPdf:
+                                          !_preview.preserveOriginalImagesInPdf &&
+                                              (themeOption ==
+                                                      ReaderThemeId.pureHigh ||
+                                                  themeOption ==
+                                                      ReaderThemeId.highContrast),
+                                    );
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                  strings['a11y_selector_disclaimer'],
-                  style: theme.textTheme.bodySmall,
-                ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Core 8 Presets + Manual in an iconic minimal grid
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(1);
+                      final cols = constraints.maxWidth >= 520 && textScale < 1.5
+                          ? 4
+                          : (constraints.maxWidth >= 320 && textScale < 1.75
+                              ? 3
+                              : 2);
+                      const spacing = 10.0;
+                      final itemWidth =
+                          (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                      return Wrap(
+                        spacing: spacing,
+                        runSpacing: spacing,
+                        children: [
+                          for (final profile in core)
+                            SizedBox(
+                              width: itemWidth,
+                              child: _PresetIconTile(
+                                profile: profile,
+                                fa: fa,
+                                strings: strings,
+                                isPrimary: _primaryId == profile.id,
+                                isCombined: _combinedIds.contains(profile.id),
+                                canCombine: _primaryId != 'custom' &&
+                                    _primaryId != profile.id,
+                                onSelectPrimary: () =>
+                                    _selectPrimary(profile.id),
+                                onToggleCombine: () =>
+                                    _toggleCombine(profile.id),
+                              ),
+                            ),
+                          SizedBox(
+                            width: itemWidth,
+                            child: _CustomManualTile(
+                              label: AccessibilityProfile.custom.shortLabel(fa),
+                              selected:
+                                  _primaryId == 'custom' && _combinedIds.isEmpty,
+                              onTap: () {
+                                _primaryId = 'custom';
+                                _combinedIds.clear();
+                                _recomputePreview();
+                              },
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    key: const ValueKey('preset_toggle_advanced'),
+                    onPressed: () =>
+                        setState(() => _showAdvanced = !_showAdvanced),
+                    icon: Icon(
+                      _showAdvanced
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                    ),
+                    label: Text(strings['a11y_advanced_presets']),
+                  ),
+                  if (_showAdvanced) ...[
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        const spacing = 10.0;
+                        final itemWidth = (constraints.maxWidth - spacing) / 2;
+                        return Wrap(
+                          spacing: spacing,
+                          runSpacing: spacing,
+                          children: [
+                            for (final profile in advanced)
+                              SizedBox(
+                                width: itemWidth,
+                                child: _PresetIconTile(
+                                  profile: profile,
+                                  fa: fa,
+                                  strings: strings,
+                                  isPrimary: _primaryId == profile.id,
+                                  isCombined: _combinedIds.contains(profile.id),
+                                  canCombine: _primaryId != 'custom' &&
+                                      _primaryId != profile.id,
+                                  onSelectPrimary: () =>
+                                      _selectPrimary(profile.id),
+                                  onToggleCombine: () =>
+                                      _toggleCombine(profile.id),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    strings['a11y_selector_disclaimer'],
+                    style: theme.textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
@@ -513,8 +572,8 @@ class _PresetSelectorSheetState extends State<PresetSelectorSheet> {
   }
 }
 
-class _PresetCard extends StatelessWidget {
-  const _PresetCard({
+class _PresetIconTile extends StatelessWidget {
+  const _PresetIconTile({
     required this.profile,
     required this.fa,
     required this.strings,
@@ -538,84 +597,249 @@ class _PresetCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final selected = isPrimary || isCombined;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: profile.label(fa),
-        hint: profile.description(fa),
-        child: Material(
-          color: selected
-              ? theme.colorScheme.primary.withValues(alpha: 0.12)
-              : theme.cardColor,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(
-              color: selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.outline,
-              width: selected ? 2.0 : 1.0,
+
+    return Stack(
+      children: [
+        Semantics(
+          button: true,
+          selected: selected,
+          label: profile.label(fa),
+          hint: profile.description(fa),
+          child: Material(
+            color: selected
+                ? theme.colorScheme.primary.withValues(alpha: 0.13)
+                : theme.colorScheme.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outlineVariant,
+                width: selected ? 2.0 : 1.0,
+              ),
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: ValueKey('preset_card_${profile.id}'),
-            onTap: onSelectPrimary,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('preset_card_${profile.id}'),
+              onTap: onSelectPrimary,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 102),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 16, 10, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(
-                        isPrimary
-                            ? Icons.radio_button_checked_rounded
-                            : (isCombined
-                                ? Icons.check_box_rounded
-                                : Icons.radio_button_unchecked_rounded),
-                        color: selected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant,
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          profile.icon,
+                          size: 24,
+                          color: selected
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurface,
+                        ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              profile.label(fa),
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              profile.description(fa),
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
+                      const SizedBox(height: 8),
+                      Text(
+                        profile.shortLabel(fa),
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w600,
+                          color: selected
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurface,
                         ),
                       ),
                     ],
                   ),
-                  if (canCombine) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: FilterChip(
-                        key: ValueKey('preset_combine_${profile.id}'),
-                        label: Text(
-                          isCombined
-                              ? strings['a11y_combined_badge']
-                              : strings['a11y_combine_action'],
-                        ),
-                        selected: isCombined,
-                        onSelected: (_) => onToggleCombine(),
-                      ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (canCombine)
+          PositionedDirectional(
+            top: 0,
+            end: 0,
+            child: IconButton(
+              key: ValueKey('preset_combine_${profile.id}'),
+              tooltip: isCombined
+                  ? strings['a11y_combined_badge']
+                  : strings['a11y_combine_action'],
+              onPressed: onToggleCombine,
+              icon: Icon(
+                isCombined
+                    ? Icons.check_circle_rounded
+                    : Icons.add_circle_outline_rounded,
+                size: 20,
+                color: isCombined
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        else if (isPrimary)
+          PositionedDirectional(
+            top: 8,
+            end: 8,
+            child: ExcludeSemantics(
+              child: Icon(
+                Icons.check_circle_rounded,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CustomManualTile extends StatelessWidget {
+  const _CustomManualTile({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: selected
+            ? theme.colorScheme.primary.withValues(alpha: 0.13)
+            : theme.colorScheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant,
+            width: selected ? 2.0 : 1.0,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('preset_option_custom'),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 102),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 16, 10, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                  ],
+                    child: Icon(
+                      Icons.tune_rounded,
+                      size: 24,
+                      color: selected
+                          ? theme.colorScheme.onPrimary
+                          : theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: selected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                    ),
+                  ),
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeColorDotChip extends StatelessWidget {
+  const _ThemeColorDotChip({
+    super.key,
+    required this.themeId,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ReaderThemeId themeId;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ReaderPalette.of(themeId);
+    final accentRing = Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: Material(
+          color: palette.background,
+          shape: CircleBorder(
+            side: BorderSide(
+              color: selected ? accentRing : palette.divider,
+              width: selected ? 3.0 : 1.4,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: selected
+                    ? Icon(Icons.check_rounded, size: 22, color: palette.text)
+                    : Text(
+                        'آ',
+                        style: TextStyle(
+                          fontFamily: 'Vazirmatn',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: palette.text,
+                        ),
+                      ),
               ),
             ),
           ),

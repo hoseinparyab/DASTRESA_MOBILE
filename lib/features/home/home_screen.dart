@@ -12,6 +12,7 @@ import '../../core/contracts/saved_quote_repository.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
+import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../magnifier/magnifier_screen.dart';
@@ -230,8 +231,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         : highlights;
     final baseProfile = AccessibilityProfile.byId(settings.profileId);
     final profileLabel = settings.combinedProfileIds.isEmpty
-        ? baseProfile.label(fa)
-        : '${baseProfile.label(fa)} +${fa ? toPersianDigits('${settings.combinedProfileIds.length}') : settings.combinedProfileIds.length}';
+        ? baseProfile.shortLabel(fa)
+        : '${baseProfile.shortLabel(fa)} +${fa ? toPersianDigits('${settings.combinedProfileIds.length}') : settings.combinedProfileIds.length}';
 
     return Scaffold(
       body: SafeArea(
@@ -282,9 +283,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    Icons.settings_outlined,
+                                    baseProfile.icon,
                                     size: 18,
-                                    color: theme.colorScheme.onSurfaceVariant,
+                                    color: theme.colorScheme.primary,
                                   ),
                                   const SizedBox(width: 6),
                                   Flexible(

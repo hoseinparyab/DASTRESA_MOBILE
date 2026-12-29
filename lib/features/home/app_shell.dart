@@ -8,6 +8,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../../core/widgets/dastresa_logo.dart';
 import '../about/about_screen.dart';
+import '../accessibility/accessibility_preset_ui.dart';
 import '../magnifier/magnifier_screen.dart';
 import '../settings/settings_screen.dart';
 import 'highlights_tab.dart';
@@ -167,7 +168,6 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Widget _buildDrawer(AppStrings strings, AppSettings settings) {
     final theme = Theme.of(context);
-    final fa = settings.language == AppLanguage.fa;
     final controller = ref.read(settingsControllerProvider.notifier);
 
     return NavigationDrawer(
@@ -266,20 +266,12 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-                for (final profile in AccessibilityProfile.coreProfiles)
-                  ChoiceChip(
-                    label: Text(profile.label(fa)),
-                    selected:
-                        settings.profileId == profile.id ||
-                        settings.combinedProfileIds.contains(profile.id),
-                    onSelected: (_) => controller.applyProfile(profile.id),
-                  ),
-            ],
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: MinimalPresetIconGrid(
+            profiles: AccessibilityProfile.coreProfiles,
+            settings: settings,
+            compact: true,
+            onSelect: controller.applyProfile,
           ),
         ),
         const SizedBox(height: 24),

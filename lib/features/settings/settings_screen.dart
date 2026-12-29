@@ -15,6 +15,7 @@ import '../../core/platform/screen_security_service.dart';
 import '../../core/settings/secure_config_store.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../about/about_screen.dart';
+import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
 import 'pin_field.dart';
 
@@ -477,24 +478,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: strings['settings_profiles'],
         icon: Icons.accessibility_new_rounded,
         children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-                for (final profile in AccessibilityProfile.coreProfiles)
-                  ChoiceChip(
-                    label: Text(profile.label(fa)),
-                    selected:
-                        settings.profileId == profile.id ||
-                        settings.combinedProfileIds.contains(profile.id),
-                    onSelected: (_) => controller.applyProfile(profile.id),
-                  ),
-              ChoiceChip(
-                label: Text(AccessibilityProfile.custom.label(fa)),
-                selected: settings.profileId == 'custom',
-                onSelected: (_) => controller.applyProfile('custom'),
-              ),
+          MinimalPresetIconGrid(
+            profiles: [
+              ...AccessibilityProfile.coreProfiles,
+              AccessibilityProfile.custom,
             ],
+            settings: settings,
+            onSelect: controller.applyProfile,
           ),
           const SizedBox(height: 12),
           Text(

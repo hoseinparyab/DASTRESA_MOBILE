@@ -10,6 +10,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/platform/screen_security_service.dart';
 import '../../core/widgets/dastresa_logo.dart';
 import '../../superwall_setup.dart';
+import '../accessibility/accessibility_preset_ui.dart';
 import '../settings/pin_field.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -445,7 +446,7 @@ class _ProfilePage extends StatelessWidget {
         const SizedBox(height: 20),
         for (final profile in profiles)
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.only(bottom: 10),
             child: Semantics(
               button: true,
               selected: selected == profile.id || combined.contains(profile.id),
@@ -453,81 +454,87 @@ class _ProfilePage extends StatelessWidget {
               hint: profile.description(fa),
               child: InkWell(
                 onTap: () => onSelected(profile.id),
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(18),
                 child: AnimatedContainer(
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
                       : const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: (selected == profile.id || combined.contains(profile.id))
                         ? theme.colorScheme.primary.withValues(alpha: 0.12)
                         : theme.cardColor,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(18),
                     border: Border.all(
                       color: (selected == profile.id || combined.contains(profile.id))
                           ? theme.colorScheme.primary
-                          : theme.colorScheme.outline,
+                          : theme.colorScheme.outlineVariant,
                       width: (selected == profile.id || combined.contains(profile.id))
-                          ? 2.2
-                          : 1.2,
+                          ? 2.0
+                          : 1.0,
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            selected == profile.id
-                                ? Icons.radio_button_checked_rounded
-                                : (combined.contains(profile.id)
-                                    ? Icons.check_box_rounded
-                                    : Icons.radio_button_unchecked_rounded),
-                            size: 28,
-                            color: (selected == profile.id ||
-                                    combined.contains(profile.id))
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  profile.label(fa),
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  profile.description(fa),
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                              ],
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: (selected == profile.id ||
+                                  combined.contains(profile.id))
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          profile.icon,
+                          size: 24,
+                          color: (selected == profile.id ||
+                                  combined.contains(profile.id))
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile.shortLabel(fa),
+                              style: theme.textTheme.titleMedium,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              profile.description(fa),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
                       ),
                       if (selected != 'custom' &&
                           profile.id != selected &&
-                          !profile.isCustom) ...[
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: FilterChip(
-                            label: Text(
-                              combined.contains(profile.id)
-                                  ? strings['a11y_combined_badge']
-                                  : strings['a11y_combine_action'],
-                            ),
-                            selected: combined.contains(profile.id),
-                            onSelected: (_) => onToggleCombine(profile.id),
+                          !profile.isCustom)
+                        IconButton(
+                          tooltip: combined.contains(profile.id)
+                              ? strings['a11y_combined_badge']
+                              : strings['a11y_combine_action'],
+                          onPressed: () => onToggleCombine(profile.id),
+                          icon: Icon(
+                            combined.contains(profile.id)
+                                ? Icons.check_circle_rounded
+                                : Icons.add_circle_outline_rounded,
+                            color: combined.contains(profile.id)
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ),
