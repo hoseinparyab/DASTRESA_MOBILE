@@ -304,8 +304,14 @@ _MeasuredBlock _measureBlock({
 }) {
   if (text.isEmpty) return const _MeasuredBlock(lines: [], height: 0);
   final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
+    text: TextSpan(
+      text: text,
+      style: style,
+      locale: rtl ? const Locale('fa') : const Locale('en'),
+    ),
     textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+    textAlign: TextAlign.start,
+    locale: rtl ? const Locale('fa') : const Locale('en'),
     textScaler: TextScaler.noScaling,
     maxLines: null,
   );
@@ -666,6 +672,7 @@ double _blockTopGap({
 AdaptivePaginationResult paginateAdaptiveDocument({
   required List<AdaptivePageData> sourcePages,
   required AdaptiveLayout layout,
+  Set<String> hiddenBlockIds = const {},
   bool Function()? isCancelled,
 }) {
   final ordered = List<AdaptivePageData>.of(sourcePages)
@@ -673,6 +680,7 @@ AdaptivePaginationResult paginateAdaptiveDocument({
   final engine = _PaginationEngine(layout, isCancelled: isCancelled);
   for (final page in ordered) {
     for (final block in page.blocks) {
+      if (hiddenBlockIds.contains(block.id)) continue;
       engine.checkCancelled();
       engine.paginateBlock(page, block);
     }
@@ -687,6 +695,7 @@ AdaptivePaginationResult paginateAdaptiveDocument({
 Future<AdaptivePaginationResult?> paginateAdaptiveDocumentAsync({
   required List<AdaptivePageData> sourcePages,
   required AdaptiveLayout layout,
+  Set<String> hiddenBlockIds = const {},
   bool Function()? isCancelled,
   int yieldEvery = 12,
 }) async {
@@ -699,6 +708,7 @@ Future<AdaptivePaginationResult?> paginateAdaptiveDocumentAsync({
       return paginateAdaptiveDocument(
         sourcePages: ordered,
         layout: layout,
+        hiddenBlockIds: hiddenBlockIds,
         isCancelled: isCancelled,
       );
     } on AdaptivePaginationCancelled {
@@ -711,6 +721,7 @@ Future<AdaptivePaginationResult?> paginateAdaptiveDocumentAsync({
   try {
     for (final page in ordered) {
       for (final block in page.blocks) {
+        if (hiddenBlockIds.contains(block.id)) continue;
         engine.checkCancelled();
         engine.paginateBlock(page, block);
         processed++;
@@ -724,6 +735,58 @@ Future<AdaptivePaginationResult?> paginateAdaptiveDocumentAsync({
   } on AdaptivePaginationCancelled {
     return null;
   }
+}
+
+/// Verifies that the union of reflowed fragments in [result] covers every
+/// visible text block in [sourcePages] (excluding [hiddenBlockIds]) in exact
+/// reading order with zero dropped words, zero duplicated ranges, and
+/// monotonically increasing block offsets.
+bool verifyReflowCoverage(
+  List<AdaptivePageData> sourcePages,
+  AdaptivePaginationResult result, {
+  Set<String> hiddenBlockIds = const {},
+}) {
+  final ordered = List<AdaptivePageData>.of(sourcePages)
+    ..sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
+  final expected = <AdaptiveBlock>[
+    for (final page in ordered)
+      for (final block in page.blocks)
+        if (!hiddenBlockIds.contains(block.id) && block.text.trim().isNotEmpty)
+          block,
+  ];
+  final actualByBlock = <String, List<AdaptiveReflowItem>>{};
+  final encounteredOrder = <String>[];
+  for (final reflowPage in result.pages) {
+    for (final item in reflowPage.items) {
+      if (item.text.trim().isEmpty) continue;
+      if (!actualByBlock.containsKey(item.blockId)) {
+        encounteredOrder.add(item.blockId);
+      }
+      actualByBlock.putIfAbsent(item.blockId, () => []).add(item);
+    }
+  }
+  if (encounteredOrder.length != expected.length) return false;
+  for (var i = 0; i < expected.length; i++) {
+    final block = expected[i];
+    if (encounteredOrder[i] != block.id) return false;
+    final fragments = actualByBlock[block.id]!;
+    var prevEnd = 0;
+    for (final fragment in fragments) {
+      if (fragment.blockStart < prevEnd) return false;
+      if (fragment.blockEnd <= fragment.blockStart ||
+          fragment.blockEnd > block.text.length) {
+        return false;
+      }
+      final expectedSlice =
+          block.text.substring(fragment.blockStart, fragment.blockEnd).trim();
+      if (fragment.text != expectedSlice) return false;
+      final skippedGap = block.text.substring(prevEnd, fragment.blockStart).trim();
+      if (skippedGap.isNotEmpty) return false;
+      prevEnd = fragment.blockEnd;
+    }
+    if (block.text.substring(prevEnd).trim().isNotEmpty) return false;
+  }
+  return true;
 }
 
 // -----------------------------------------------------------------------------

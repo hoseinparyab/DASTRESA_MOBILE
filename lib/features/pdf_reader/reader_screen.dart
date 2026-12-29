@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show LinkedHashMap;
 import 'dart:developer' show TimelineTask;
 import 'dart:math' as math;
 
@@ -36,6 +37,7 @@ import 'page_text_detection.dart';
 import 'region_ocr.dart';
 import 'adaptive_reading/adaptive_document.dart';
 import 'adaptive_reading/adaptive_extractor.dart';
+import 'adaptive_reading/adaptive_paginator.dart';
 import 'adaptive_reading/adaptive_reader_view.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
@@ -95,11 +97,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   int _pageCount = 0;
   bool _loading = true;
   bool _reflow = false;
-  bool _reflowOnPdfTypography = false;
+  bool _reflowOnPdfTypography = true;
   bool _chromeVisible = true;
   bool _autoContinue = false;
   bool _advancing = false;
   int _speechPage = 0;
+  int _speechBaseOffset = 0;
+  double _pdfVisualZoomFactor = 1.0;
   String? _error;
   String? _lastNotice;
   final ValueNotifier<double> _rulerFraction = ValueNotifier<double>(0.32);
@@ -110,6 +114,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   final Map<int, PdfSpokenPageMap> _spokenMaps = {};
   final AdaptiveExtractor _speechExtractor = AdaptiveExtractor(enableOcr: false);
+
+  // Extracted adaptive pages shared by TTS and the reflow view so switching
+  // between the fixed PDF and virtual pages (or starting TTS) does not
+  // re-extract the same source page. Bounded; cleared when the document
+  // changes or under memory pressure.
+  final AdaptiveExtractor _adaptiveExtractor = AdaptiveExtractor();
+  final Map<int, AdaptivePageData> _adaptivePageCache = {};
+  final LinkedHashMap<String, AdaptivePaginationResult> _sharedPaginationCache =
+      LinkedHashMap<String, AdaptivePaginationResult>();
+  AdaptiveAnchor? _activeReflowAnchor;
+  static const int _maxAdaptivePageCache = 24;
 
   String? _focusText;
   int _focusPage = 0;
@@ -500,6 +515,33 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }) async {
     final documentId = await _resolveDocumentId();
     if (documentId == null) return false;
+    var resolvedStart = charStart;
+    var resolvedEnd = charEnd;
+    if (resolvedStart == null ||
+        resolvedEnd == null ||
+        resolvedEnd <= resolvedStart) {
+      var pageData = _adaptivePageCache[pageNumber];
+      final document = _document;
+      if (pageData == null && document != null) {
+        try {
+          pageData = await _speechExtractor.extractPage(
+            document,
+            pageNumber,
+            isCancelled: () => !mounted || !identical(document, _document),
+          );
+          if (mounted && identical(document, _document)) {
+            _cacheAdaptivePage(pageNumber, pageData);
+          }
+        } catch (_) {}
+      }
+      if (pageData != null) {
+        final mapped = resolveAdaptiveRangeForHighlight(pageData, text, rects);
+        if (mapped != null) {
+          resolvedStart = mapped.start;
+          resolvedEnd = mapped.end;
+        }
+      }
+    }
     final highlight = PdfHighlight(
       id: createPdfHighlightId(documentId),
       documentId: documentId,
@@ -508,11 +550,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       text: text,
       color: color.toARGB32(),
       createdAt: DateTime.now(),
-      charStart: charStart != null && charEnd != null && charEnd > charStart
-          ? charStart
+      charStart: resolvedStart != null &&
+              resolvedEnd != null &&
+              resolvedEnd > resolvedStart
+          ? resolvedStart
           : null,
-      charEnd: charStart != null && charEnd != null && charEnd > charStart
-          ? charEnd
+      charEnd: resolvedStart != null &&
+              resolvedEnd != null &&
+              resolvedEnd > resolvedStart
+          ? resolvedEnd
           : null,
     );
     try {
@@ -1210,6 +1256,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _rawPageTexts.removeWhere((page, _) => page != _page);
     _ocrCache.removeWhere((page, _) => page != _page);
     _spokenMaps.removeWhere((page, _) => page != _page);
+    _adaptivePageCache.removeWhere((page, _) => page != _page);
+    _sharedPaginationCache.clear();
   }
 
   Future<void> _openDocument() async {
@@ -1268,7 +1316,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _ocrDragBaseRect = null;
         _ocrDragAccum = Offset.zero;
         _spokenMaps.clear();
+        _adaptivePageCache.clear();
+        _sharedPaginationCache.clear();
+        _activeReflowAnchor = null;
+        _pdfVisualZoomFactor = 1.0;
         _speechPage = 0;
+        _speechBaseOffset = 0;
         _focusText = null;
         _focusPage = 0;
         _focusNormRects = const [];
@@ -1322,6 +1375,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _rawPageTexts.clear();
     _ocrCache.clear();
     _spokenMaps.clear();
+    _adaptivePageCache.clear();
+    _sharedPaginationCache.clear();
     _document?.dispose();
     _speechEngine.stop();
     super.dispose();
@@ -1403,7 +1458,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
     final settings = ref.read(settingsControllerProvider);
-    setState(() => _speechPage = next);
+    setState(() {
+      _speechPage = next;
+      _speechBaseOffset = 0;
+    });
     await ref
         .read(speechEngineProvider)
         .speak(
@@ -1508,6 +1566,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return buffer.toString().trim();
   }
 
+  void _cacheAdaptivePage(int pageNumber, AdaptivePageData data) {
+    _adaptivePageCache.remove(pageNumber);
+    _adaptivePageCache[pageNumber] = data;
+    while (_adaptivePageCache.length > _maxAdaptivePageCache) {
+      _adaptivePageCache.remove(_adaptivePageCache.keys.first);
+    }
+  }
+
+  /// Loads one source page in adaptive reading order, reusing the bounded
+  /// per-document cache shared with TTS. Used as the reflow view's page loader.
+  Future<AdaptivePageData> _loadAdaptivePage(
+    int pageNumber,
+    bool Function() isCancelled,
+  ) async {
+    final document = _document;
+    if (document == null || pageNumber < 1 || pageNumber > _pageCount) {
+      throw const AdaptiveExtractionCancelled();
+    }
+    final cached = _adaptivePageCache.remove(pageNumber);
+    if (cached != null) {
+      _adaptivePageCache[pageNumber] = cached;
+      return cached;
+    }
+    final data = await _adaptiveExtractor.extractPage(
+      document,
+      pageNumber,
+      isCancelled: isCancelled,
+    );
+    if (isCancelled() || !identical(document, _document)) {
+      throw const AdaptiveExtractionCancelled();
+    }
+    _cacheAdaptivePage(pageNumber, data);
+    return data;
+  }
+
   Future<PdfSpokenPageMap> _ensureSpokenPage(int page) async {
     final cached = _spokenMaps.remove(page);
     if (cached != null && !cached.isEmpty) {
@@ -1525,16 +1618,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     PdfSpokenPageMap? built;
-    try {
-      final data = await _speechExtractor.extractPage(
-        document,
-        page,
-        isCancelled: () => !mounted || !identical(document, _document),
-      );
-      if (data.hasText) {
-        built = buildSpokenPageFromAdaptive(data);
+    // Reflow pages already extracted (with OCR when needed) are reused so TTS
+    // reads exactly the same content model and reading order.
+    final cachedPage = _adaptivePageCache.remove(page);
+    if (cachedPage != null) {
+      _adaptivePageCache[page] = cachedPage;
+      if (cachedPage.hasText) {
+        built = buildSpokenPageFromAdaptive(cachedPage);
       }
-    } catch (_) {}
+    }
+    if (built == null || built.isEmpty) {
+      try {
+        final data = await _speechExtractor.extractPage(
+          document,
+          page,
+          isCancelled: () => !mounted || !identical(document, _document),
+        );
+        if (data.hasText) {
+          built = buildSpokenPageFromAdaptive(data);
+          if (mounted && identical(document, _document)) {
+            _cacheAdaptivePage(page, data);
+          }
+        }
+      } catch (_) {}
+    }
 
     if ((built == null || built.isEmpty) && mounted) {
       final ocr = _ocrCache[page] ?? await _ensurePageOcr(page);
@@ -1569,11 +1676,56 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return built;
   }
 
+  Future<void> _speakFromReflowAnchor(AdaptiveAnchor anchor) async {
+    final page = anchor.sourcePage;
+    AdaptivePageData? pageData = _adaptivePageCache[page];
+    if (pageData == null) {
+      try {
+        pageData = await _loadAdaptivePage(page, () => !mounted);
+      } catch (_) {
+        pageData = null;
+      }
+    }
+    if (!mounted) return;
+    if (pageData == null || pageData.sourceText.trim().isEmpty) {
+      await _toggleSpeech();
+      return;
+    }
+    final source = pageData.sourceText;
+    var offset = anchor.sourceStart.clamp(0, source.length);
+    while (offset < source.length && source[offset].trim().isEmpty) {
+      offset++;
+    }
+    final slice = source.substring(offset).trim();
+    if (slice.isEmpty) {
+      _showMessage(context.strings['reader_no_text']);
+      return;
+    }
+    final settings = ref.read(settingsControllerProvider);
+    _autoContinue = settings.autoAdvancePages;
+    setState(() {
+      _speechPage = page;
+      _speechBaseOffset = offset;
+    });
+    await ref.read(speechEngineProvider).speak(
+          slice,
+          prefetch: settings.ttsPreload,
+          title: widget.title,
+          subtitle: '${context.strings['page']} ${toPersianDigits('$page')}',
+          rate: settings.speechRate,
+        );
+  }
+
   Future<void> _toggleSpeech() async {
     final engine = ref.read(speechEngineProvider);
     if (_speech.isBusy) {
       _autoContinue = false;
       await engine.stop();
+      return;
+    }
+
+    if (_reflow && _activeReflowAnchor != null) {
+      await _speakFromReflowAnchor(_activeReflowAnchor!);
       return;
     }
 
@@ -1586,7 +1738,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     final settings = ref.read(settingsControllerProvider);
     _autoContinue = settings.autoAdvancePages;
-    setState(() => _speechPage = _page);
+    setState(() {
+      _speechPage = _page;
+      _speechBaseOffset = 0;
+    });
     unawaited(
       engine.speak(
         spoken.text,
@@ -2853,6 +3008,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _applyPdfZoom({
     PdfViewerController? controller,
     double? fontScale,
+    double? zoomFactorOverride,
     int? jumpToPage,
     Duration duration = const Duration(milliseconds: 180),
   }) async {
@@ -2865,9 +3021,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final documentWidth = layout.documentSize.width;
       if (viewWidth <= 0 || documentWidth <= 0) return;
       final fitWidthZoom = viewWidth / documentWidth;
-      final factor = pdfZoomFactorForFontScale(
-        fontScale ?? settings.fontScale,
-      );
+      final factor = zoomFactorOverride ??
+          (_reflowOnPdfTypography
+              ? _pdfVisualZoomFactor
+              : pdfZoomFactorForFontScale(fontScale ?? settings.fontScale));
       final targetZoom = (fitWidthZoom * factor)
           .clamp(pdf.minScale, pdf.maxScale)
           .toDouble();
@@ -2883,12 +3040,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  Future<void> _stepPdfVisualZoom(double delta) async {
+    final next = (_pdfVisualZoomFactor + delta).clamp(0.7, 3.0).toDouble();
+    setState(() => _pdfVisualZoomFactor = next);
+    await _applyPdfZoom(zoomFactorOverride: next);
+  }
+
   Future<void> _applyPdfFitWidth() async {
-    const fitWidthScale = 24 / 18; // Maps to 1.0x via pdfZoomFactorForFontScale.
-    await ref
-        .read(settingsControllerProvider.notifier)
-        .setReaderTypography(fontScale: fitWidthScale);
-    await _applyPdfZoom(fontScale: fitWidthScale);
+    setState(() => _pdfVisualZoomFactor = 1.0);
+    if (!_reflowOnPdfTypography) {
+      const fitWidthScale = 24 / 18;
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .setReaderTypography(fontScale: fitWidthScale);
+    }
+    await _applyPdfZoom(zoomFactorOverride: 1.0);
   }
 
   Future<void> _resetPdfToNormalView() async {
@@ -2897,11 +3063,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted) return;
     setState(() {
       _reflow = false;
-      _reflowOnPdfTypography = false;
+      _reflowOnPdfTypography = true;
+      _pdfVisualZoomFactor = 1.0;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_reflow) {
-        unawaited(_applyPdfZoom(fontScale: 24 / 18));
+        unawaited(_applyPdfZoom(zoomFactorOverride: 1.0));
       }
     });
   }
@@ -2963,11 +3130,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         );
         unawaited(ref.read(speechEngineProvider).setRate(1.0));
         if (mounted) {
-          setState(() => _reflowOnPdfTypography = false);
+          setState(() {
+            _reflowOnPdfTypography = true;
+            _pdfVisualZoomFactor = 1.0;
+          });
         }
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_reflow) {
-            unawaited(_applyPdfZoom(fontScale: 24 / 18));
+            unawaited(_applyPdfZoom(zoomFactorOverride: 1.0));
           }
         });
       },
@@ -2985,7 +3155,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _stepPdfFontScale(double delta) {
     final current = ref.read(settingsControllerProvider).fontScale;
-    final next = (current + delta).clamp(0.85, 3.0).toDouble();
+    final next = (current + delta).clamp(0.65, 3.0).toDouble();
     _onPdfFontScaleChanged(next);
   }
 
@@ -3207,6 +3377,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     return AdaptiveReaderView(
       key: ObjectKey(document),
       document: document,
+      pageLoader: _loadAdaptivePage,
       documentId: _documentId,
       title: widget.title,
       initialPage: _page,
@@ -3214,6 +3385,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       palette: palette,
       highlights: _highlights,
       actions: actions,
+      sharedPageCache: _adaptivePageCache,
+      sharedPaginationCache: _sharedPaginationCache,
+      speechState: _speech,
+      speechSourcePage: _speechPage,
+      speechBaseOffset: _speechBaseOffset,
+      onAnchorChanged: (anchor) => _activeReflowAnchor = anchor,
+      onReadFromAnchor: (anchor) => unawaited(_speakFromReflowAnchor(anchor)),
       onSourcePageChanged: (page) {
         if (!mounted || page == _page) return;
         setState(() => _page = page);
@@ -3444,11 +3622,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       const SizedBox(width: 8),
                       if (_reflow) ...[
                         IconButton.outlined(
+                          key: const ValueKey('reflow_font_decrease_bottom'),
                           onPressed: () => ref
                               .read(settingsControllerProvider.notifier)
                               .setReaderTypography(
-                                fontScale: (settings.fontScale - 0.1).clamp(
-                                  0.85,
+                                fontScale: (settings.fontScale - 0.12).clamp(
+                                  0.65,
                                   3.0,
                                 ),
                               ),
@@ -3456,22 +3635,69 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           icon: const Icon(Icons.text_decrease_rounded),
                         ),
                         const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.background,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: palette.divider),
+                          ),
+                          child: Text(
+                            fa
+                                ? toPersianDigits(
+                                    '${(settings.fontScale * 18).round()}',
+                                  )
+                                : '${(settings.fontScale * 18).round()}',
+                            style: TextStyle(
+                              fontFamily: 'Vazirmatn',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: palette.accent,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
                         IconButton.outlined(
+                          key: const ValueKey('reflow_font_increase_bottom'),
                           onPressed: () => ref
                               .read(settingsControllerProvider.notifier)
                               .setReaderTypography(
-                                fontScale: (settings.fontScale + 0.1).clamp(
-                                  0.85,
+                                fontScale: (settings.fontScale + 0.12).clamp(
+                                  0.65,
                                   3.0,
                                 ),
                               ),
                           tooltip: strings['reader_font_larger'],
                           icon: const Icon(Icons.text_increase_rounded),
                         ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('reflow_settings_button_bottom'),
+                          onPressed: _openPdfSettingsSheet,
+                          tooltip: strings['adaptive_settings'],
+                          icon: const Icon(Icons.tune_rounded),
+                        ),
                       ] else ...[
                         IconButton.outlined(
                           key: const ValueKey('pdf_font_decrease_bottom'),
                           onPressed: () => _stepPdfFontScale(-0.15),
+                          tooltip: strings['reader_font_smaller'],
+                          icon: const Icon(Icons.text_decrease_rounded),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_font_increase_bottom'),
+                          onPressed: () => _stepPdfFontScale(0.15),
+                          tooltip: strings['reader_font_larger'],
+                          icon: const Icon(Icons.text_increase_rounded),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton.outlined(
+                          key: const ValueKey('pdf_zoom_out_bottom'),
+                          onPressed: () => unawaited(_stepPdfVisualZoom(-0.2)),
                           tooltip: strings['pdf_zoom_out'],
                           icon: const Icon(Icons.zoom_out_rounded),
                         ),
@@ -3484,8 +3710,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         ),
                         const SizedBox(width: 4),
                         IconButton.outlined(
-                          key: const ValueKey('pdf_font_increase_bottom'),
-                          onPressed: () => _stepPdfFontScale(0.15),
+                          key: const ValueKey('pdf_zoom_in_bottom'),
+                          onPressed: () => unawaited(_stepPdfVisualZoom(0.2)),
                           tooltip: strings['pdf_zoom_in'],
                           icon: const Icon(Icons.zoom_in_rounded),
                         ),
@@ -3514,7 +3740,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           tooltip: strings['adaptive_settings'],
                           icon: const Icon(Icons.tune_rounded),
                         ),
-                        if (hasVisualFilters) ...[
+                        if (hasVisualFilters ||
+                            (_pdfVisualZoomFactor - 1.0).abs() > 0.05) ...[
                           const SizedBox(width: 4),
                           IconButton.outlined(
                             key: const ValueKey('pdf_reset_view_bottom'),

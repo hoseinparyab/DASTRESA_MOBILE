@@ -478,6 +478,7 @@ class OcrWord {
     required this.lineIndex,
     required this.text,
     required this.bounds,
+    this.confidence,
   });
 
   final int index;
@@ -486,6 +487,10 @@ class OcrWord {
 
   /// Normalized 0..1 bounds on the displayed page.
   final Rect bounds;
+
+  /// Tesseract word confidence from hOCR `x_wconf`, normalized to 0..1, or
+  /// null when the OCR engine did not report one.
+  final double? confidence;
 }
 
 class OcrLine {
@@ -563,6 +568,16 @@ Rect? _bbox(String? title) {
   );
 }
 
+/// Tesseract stores word confidence in the hOCR title as `x_wconf 0..100`.
+double? _wconf(String? title) {
+  if (title == null) return null;
+  final match = RegExp(r'x_wconf\s+(-?\d+(?:\.\d+)?)').firstMatch(title);
+  if (match == null) return null;
+  final value = double.tryParse(match.group(1)!);
+  if (value == null) return null;
+  return (value / 100).clamp(0.0, 1.0).toDouble();
+}
+
 /// Parses Tesseract hOCR output into reading-order lines and words normalized
 /// to the rendered bitmap size ([width] x [height]). RTL lines are ordered
 /// right-to-left; Latin lines left-to-right.
@@ -608,7 +623,7 @@ ParsedOcr parseHocr(String xml, int width, int height) {
             id,
             () => _RawLine(id, frame.lineBbox ?? parentLineBox ?? box),
           );
-          rawWords.add(_RawWord(text, box, id));
+          rawWords.add(_RawWord(text, box, id, frame.confidence));
         }
       }
       continue;
@@ -636,6 +651,7 @@ ParsedOcr parseHocr(String xml, int width, int height) {
       bbox: box,
       lineId: lineId,
       lineBbox: isLine ? box : parentLineBox,
+      confidence: isWord ? _wconf(attrs['title']) : null,
     );
     stack.add(frame);
   }
@@ -651,7 +667,13 @@ ParsedOcr parseHocr(String xml, int width, int height) {
     );
     if (norm.width <= 0 || norm.height <= 0) continue;
     tempLines.putIfAbsent(rawWord.lineId, () => []).add(
-          OcrWord(index: -1, lineIndex: -1, text: rawWord.text, bounds: norm),
+          OcrWord(
+            index: -1,
+            lineIndex: -1,
+            text: rawWord.text,
+            bounds: norm,
+            confidence: rawWord.confidence,
+          ),
         );
     final lineBox = rawLines[rawWord.lineId]?.bbox;
     final normLine = lineBox == null
@@ -694,6 +716,7 @@ ParsedOcr parseHocr(String xml, int width, int height) {
         lineIndex: lineIndex,
         text: word.text,
         bounds: word.bounds,
+        confidence: word.confidence,
       );
       flatWords.add(ordered);
       lineWords.add(ordered);
@@ -789,6 +812,7 @@ class _SpanFrame {
     this.bbox,
     this.lineId,
     this.lineBbox,
+    this.confidence,
   }) : text = text ?? StringBuffer();
 
   final String tag;
@@ -797,6 +821,7 @@ class _SpanFrame {
   final Rect? bbox;
   int? lineId;
   final Rect? lineBbox;
+  final double? confidence;
 }
 
 class _RawLine {
@@ -807,9 +832,10 @@ class _RawLine {
 }
 
 class _RawWord {
-  _RawWord(this.text, this.box, this.lineId);
+  _RawWord(this.text, this.box, this.lineId, this.confidence);
 
   final String text;
   final Rect box;
   final int lineId;
+  final double? confidence;
 }

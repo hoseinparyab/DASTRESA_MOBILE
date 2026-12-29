@@ -34,6 +34,7 @@ dependencies:
   receive_sharing_intent: ^1.9.0
   share_plus: ^13.3.1
   tesseract_ocr: ^0.6.0
+  superwallkit_flutter: 2.10.0
 
 dev_dependencies:
   flutter_test:

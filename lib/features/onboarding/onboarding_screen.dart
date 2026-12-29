@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,7 @@ import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/platform/screen_security_service.dart';
 import '../../core/widgets/dastresa_logo.dart';
+import '../../superwall_setup.dart';
 import '../settings/pin_field.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -104,6 +107,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       await ref
           .read(settingsControllerProvider.notifier)
           .completeOnboarding(profile.applyTo(current));
+      unawaited(recordOnboardingCompleted());
     } finally {
       if (mounted) setState(() => _saving = false);
     }

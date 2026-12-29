@@ -205,6 +205,9 @@ void main() {
               .selected,
           isTrue,
         );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('adaptive-font-size-32')),
+        );
         await tester.tap(find.byKey(const ValueKey('adaptive-font-size-32')));
         await tester.pump();
         expect(fontSizes, [32 / 18]);
@@ -234,6 +237,9 @@ void main() {
               )
               .selected,
           isTrue,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('adaptive-theme-sepia')),
         );
         await tester.tap(find.byKey(const ValueKey('adaptive-theme-sepia')));
         await tester.pump();
@@ -355,12 +361,16 @@ void main() {
           isNotNull,
         );
 
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('adaptive-font-family-System')),
+        );
         await tester.tap(
           find.byKey(const ValueKey('adaptive-font-family-System')),
         );
         await tester.pump();
         expect(fontFamilies, ['System']);
 
+        await tester.ensureVisible(find.byKey(const ValueKey('pdf-mode-zoom')));
         await tester.tap(find.byKey(const ValueKey('pdf-mode-zoom')));
         await tester.pump();
         expect(modeChanges, [false]);

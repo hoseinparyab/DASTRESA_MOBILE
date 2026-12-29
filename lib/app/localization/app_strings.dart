@@ -201,6 +201,8 @@ const Map<String, String> _faStrings = {
       'پردازش این صفحه انجام نشد. برای دیدن صفحهٔ اصلی آن را باز کنید.',
   'adaptive_page_view_label': 'صفحهٔ متن تطبیقی',
   'adaptive_original_page_chip': 'اصل',
+  'adaptive_ocr_page_notice':
+      'متن این صفحه با OCR خوانده شده است و ممکن است خطا داشته باشد.',
   'adaptive_delete': 'حذف',
   'magnifier_title': 'ذره‌بین دیجیتال',
   'magnifier_hint': 'دوربین را روی متن بگیرید و با دو انگشت بزرگ‌نمایی کنید.',
@@ -405,6 +407,15 @@ const Map<String, String> _faStrings = {
   'about_open_website': 'مشاهده سایت اصلی dastresa.ir',
   'about_open_link_failed': 'باز کردن لینک در مرورگر انجام نشد.',
   'settings_open_about': 'درباره ما و توضیح دسترسی‌ها',
+  'adaptive_ocr_low_confidence':
+      'دقت تشخیص متن پایین است؛ در صورت ابهام صفحهٔ اصلی PDF را ببینید.',
+  'adaptive_ocr_low_badge': 'OCR • دقت پایین',
+  'adaptive_headers_hidden': 'سربرگ/پابرگ تکراری پنهان شد',
+  'adaptive_headers_show': 'نمایش',
+  'adaptive_headers_hide': 'پنهان',
+  'pdf_read_from_here': 'خواندن از اینجا',
+  'pdf_reflow_pages_tab': 'صفحات بازچینی',
+  'pdf_font_toolbar_label': 'اندازه قلم',
 };
 
 const Map<String, String> _enStrings = {
@@ -584,6 +595,8 @@ const Map<String, String> _enStrings = {
       'This page could not be processed. Open the original page to view it.',
   'adaptive_page_view_label': 'Adaptive reading page',
   'adaptive_original_page_chip': 'Source',
+  'adaptive_ocr_page_notice':
+      'Text on this page was read with OCR and may contain errors.',
   'adaptive_delete': 'Delete',
   'magnifier_title': 'Digital magnifier',
   'magnifier_hint': 'Point the camera at text and pinch with two fingers.',
@@ -788,4 +801,13 @@ const Map<String, String> _enStrings = {
   'about_open_website': 'Visit dastresa.ir',
   'about_open_link_failed': 'Could not open the link in a browser.',
   'settings_open_about': 'About Us & Permissions',
+  'adaptive_ocr_low_confidence':
+      'OCR confidence is low on this page; open the original PDF if anything looks uncertain.',
+  'adaptive_ocr_low_badge': 'OCR • Low conf.',
+  'adaptive_headers_hidden': 'Repeated headers/footers hidden',
+  'adaptive_headers_show': 'Show',
+  'adaptive_headers_hide': 'Hide',
+  'pdf_read_from_here': 'Read from here',
+  'pdf_reflow_pages_tab': 'Reflow pages',
+  'pdf_font_toolbar_label': 'Font size',
 };

@@ -9,8 +9,10 @@ import 'package:pdfrx/pdfrx.dart' show PdfDocument, PdfImageExt;
 
 import '../../../app/localization/app_strings.dart';
 import '../../../app/theme/app_theme.dart';
+import '../../../core/contracts/speech_engine.dart';
 import '../../../core/models/app_settings.dart';
 import '../../../core/utils/persian_text.dart';
+import '../../../core/utils/text_chunker.dart';
 import '../../../core/widgets/adaptive_content.dart';
 import '../pdf_highlights.dart';
 import '../reader_pdf_appearance.dart';
@@ -75,6 +77,13 @@ class AdaptiveReaderView extends StatefulWidget {
     this.onLookupWord,
     this.onCreateQuote,
     this.onOpenOriginalPage,
+    this.onAnchorChanged,
+    this.onReadFromAnchor,
+    this.speechState,
+    this.speechSourcePage,
+    this.speechBaseOffset = 0,
+    this.sharedPageCache,
+    this.sharedPaginationCache,
     this.extractor,
   }) : assert(document != null || (pageLoader != null && sourcePageCount != null));
 
@@ -97,6 +106,13 @@ class AdaptiveReaderView extends StatefulWidget {
       onLookupWord;
   final void Function(String selectedText, int sourcePage)? onCreateQuote;
   final ValueChanged<int>? onOpenOriginalPage;
+  final ValueChanged<AdaptiveAnchor?>? onAnchorChanged;
+  final ValueChanged<AdaptiveAnchor>? onReadFromAnchor;
+  final SpeechState? speechState;
+  final int? speechSourcePage;
+  final int speechBaseOffset;
+  final Map<int, AdaptivePageData>? sharedPageCache;
+  final LinkedHashMap<String, AdaptivePaginationResult>? sharedPaginationCache;
   final AdaptiveExtractor? extractor;
 
   @override
@@ -118,6 +134,16 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   int _paginationToken = 0;
   bool _paginating = false;
   Timer? _layoutDebounce;
+
+  // Pagination results are cached by extracted-content version + layout, so
+  // toggling font size or rotating back and forth reuses the previous
+  // pagination instead of re-measuring every block. Bounded LRU.
+  late LinkedHashMap<String, AdaptivePaginationResult> _paginationCache;
+  static const int _maxPaginationCacheEntries = 6;
+  int _contentVersion = 0;
+
+  Set<String> _hiddenHeaderFooterIds = const {};
+  bool _showHeadersFooters = false;
 
   AdaptiveAnchor? _anchor;
   int _currentIndex = 0;
@@ -150,10 +176,18 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   @override
   void initState() {
     super.initState();
+    _paginationCache = widget.sharedPaginationCache ??
+        LinkedHashMap<String, AdaptivePaginationResult>();
     _extractor = widget.extractor ?? AdaptiveExtractor();
     _totalSourcePages = widget.sourcePageCount ??
         widget.document?.pages.length ??
         0;
+    if (widget.sharedPageCache != null && widget.sharedPageCache!.isNotEmpty) {
+      _pages.addAll(widget.sharedPageCache!);
+      _extractedCount = _pages.length;
+      _contentVersion = _pages.length;
+      _hiddenHeaderFooterIds = detectRunningHeaderFooterBlockIds(_pages.values);
+    }
     _persistedDocumentId = widget.documentId;
     if (widget.documentId != null) {
       unawaited(_loadPersistedState(widget.documentId!));
@@ -178,6 +212,50 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
         unawaited(_loadPersistedState(widget.documentId!));
       }
     }
+    final nextSpeech = widget.speechState;
+    final speechPage = widget.speechSourcePage;
+    if (nextSpeech != null &&
+        nextSpeech.isBusy &&
+        speechPage != null &&
+        nextSpeech.activeChunk != null &&
+        oldWidget.speechState?.activeChunk != nextSpeech.activeChunk) {
+      _followSpokenChunk(speechPage, nextSpeech.activeChunk!);
+    }
+  }
+
+  void _followSpokenChunk(int sourcePage, TtsChunk chunk) {
+    final result = _result;
+    final data = _pages[sourcePage];
+    if (result == null || data == null) return;
+    final targetSourceOffset = (widget.speechBaseOffset + chunk.start).clamp(
+      0,
+      math.max(0, data.sourceText.length - 1),
+    );
+    for (var i = 0; i < result.pages.length; i++) {
+      for (final item in result.pages[i].items) {
+        if (item.sourcePage != sourcePage) continue;
+        if (targetSourceOffset >= item.sourceStart &&
+            targetSourceOffset < item.sourceEnd) {
+          if (i != _currentIndex && !_swipeActive) {
+            setState(() {
+              _currentIndex = i;
+              _anchor = item.anchorAt(
+                (targetSourceOffset - item.sourceStart)
+                    .clamp(0, item.text.length)
+                    .toInt(),
+              );
+            });
+            _jumpToIndex(i, programmatic: true);
+            _notifyAnchor();
+          }
+          return;
+        }
+      }
+    }
+  }
+
+  void _notifyAnchor() {
+    widget.onAnchorChanged?.call(_anchor);
   }
 
   @override
@@ -282,6 +360,8 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     _layoutDebounce?.cancel();
     _savePositionTimer?.cancel();
     _pages.clear();
+    _paginationCache.clear();
+    _contentVersion++;
     _result = null;
     _paginating = false;
     _extractionDone = false;
@@ -378,10 +458,14 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       for (var page = start - 1; page >= 1; page--) page,
     ];
 
-    var extracted = 0;
-    var nextPaginateAt = 1;
+    var extracted = _pages.length;
+    if (extracted > 0 && _result == null && _activeLayout != null) {
+      await _repaginateWithActiveLayout();
+    }
+    var nextPaginateAt = math.max(1, extracted + 1);
     for (final pageNumber in order) {
       if (cancelled()) return;
+      if (_pages.containsKey(pageNumber)) continue;
       AdaptivePageData data;
       try {
         data = await _loadPage(pageNumber, cancelled);
@@ -393,6 +477,10 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       }
       if (cancelled()) return;
       _pages[pageNumber] = data;
+      widget.sharedPageCache?[pageNumber] = data;
+      _contentVersion++;
+      _paginationCache.clear();
+      _hiddenHeaderFooterIds = detectRunningHeaderFooterBlockIds(_pages.values);
       extracted++;
       if (mounted) {
         setState(() => _extractedCount = extracted);
@@ -408,6 +496,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     }
     if (cancelled()) return;
     if (mounted) {
+      _hiddenHeaderFooterIds = detectRunningHeaderFooterBlockIds(_pages.values);
       setState(() {
         _extractionDone = true;
         _extractedCount = math.max(_extractedCount, total);
@@ -497,19 +586,39 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     await _startPagination(layout);
   }
 
+  String _paginationCacheKey(AdaptiveLayout layout) =>
+      'v$_contentVersion|dir=${widget.settings.language.code}|'
+      'hf=$_showHeadersFooters:${_hiddenHeaderFooterIds.length}|'
+      '${layout.fontSize}|${layout.lineHeight}|'
+      '${layout.paragraphSpacing}|${layout.fontFamily}|'
+      '${layout.contentWidth}|${layout.contentHeight}|'
+      '${layout.verticalPadding}';
+
   Future<void> _startPagination(AdaptiveLayout layout) async {
     if (_pages.isEmpty) return;
     final token = ++_paginationToken;
+    final cacheKey = _paginationCacheKey(layout);
+    final cached = _paginationCache.remove(cacheKey);
+    if (cached != null) {
+      _paginationCache[cacheKey] = cached;
+      if (mounted && !_disposed && token == _paginationToken) {
+        _applyPagination(cached);
+      }
+      return;
+    }
     final sourcePages = _pages.values.toList()
       ..sort((a, b) => a.pageNumber.compareTo(b.pageNumber));
     if (mounted && !_paginating) {
       setState(() => _paginating = true);
     }
     AdaptivePaginationResult? next;
+    final hiddenIds =
+        _showHeadersFooters ? const <String>{} : _hiddenHeaderFooterIds;
     try {
       next = await paginateAdaptiveDocumentAsync(
         sourcePages: sourcePages,
         layout: layout,
+        hiddenBlockIds: hiddenIds,
         isCancelled: () => _disposed || token != _paginationToken,
       );
     } catch (_) {
@@ -519,6 +628,11 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     if (next == null) {
       setState(() => _paginating = false);
       return;
+    }
+    _paginationCache.remove(cacheKey);
+    _paginationCache[cacheKey] = next;
+    while (_paginationCache.length > _maxPaginationCacheEntries) {
+      _paginationCache.remove(_paginationCache.keys.first);
     }
     _applyPagination(next);
   }
@@ -570,6 +684,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
           resolvedAnchor.sourcePage != widget.initialPage;
     });
     _jumpToIndex(target, programmatic: true);
+    _notifyAnchor();
     if (pageChanged && resolvedAnchor != null) {
       widget.onSourcePageChanged?.call(resolvedAnchor.sourcePage);
     }
@@ -636,6 +751,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       if (anchor != null) _anchor = anchor;
     });
     if (anchor != null) {
+      _notifyAnchor();
       widget.onSourcePageChanged?.call(anchor.sourcePage);
       _scheduleSavePosition();
       final fa = widget.settings.language == AppLanguage.fa;
@@ -1095,6 +1211,47 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       child: Column(
         children: [
           _buildToolbar(context, strings, fa),
+          if (_hiddenHeaderFooterIds.isNotEmpty)
+            Container(
+              color: palette.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.layers_clear_outlined,
+                    size: 16,
+                    color: palette.mutedText,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      strings['adaptive_headers_hidden'],
+                      style: TextStyle(
+                        fontFamily: 'Vazirmatn',
+                        fontSize: 12,
+                        color: palette.mutedText,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('adaptive_headers_toggle'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () {
+                      setState(() => _showHeadersFooters = !_showHeadersFooters);
+                      unawaited(_repaginateWithActiveLayout());
+                    },
+                    child: Text(
+                      _showHeadersFooters
+                          ? strings['adaptive_headers_hide']
+                          : strings['adaptive_headers_show'],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (!_extractionDone && _totalSourcePages > 0)
             Semantics(
               label: strings['adaptive_preparing'],
@@ -1140,6 +1297,17 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
         ? '${strings['adaptive_original_page_chip']} ${number(sourcePage)}'
             ' ${strings['of']} ${number(sourceCount)}'
         : '';
+    final currentPage = result == null || result.pages.isEmpty
+        ? null
+        : result.pages[_currentIndex.clamp(0, result.pages.length - 1)];
+    final ocrPage = currentPage != null &&
+        currentPage.items.any(
+          (item) => item.pageSource == AdaptivePageSource.ocr,
+        );
+    final ocrConf = _pages[sourcePage]?.averageOcrConfidence(
+      excludeBlockIds: _showHeadersFooters ? const {} : _hiddenHeaderFooterIds,
+    );
+    final lowOcrConfidence = ocrPage && ocrConf != null && ocrConf < 0.65;
     final bookmarked = _isCurrentAnchorBookmarked;
 
     return Container(
@@ -1183,7 +1351,9 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
           Expanded(
             child: Semantics(
               liveRegion: true,
-              label: '$reflowLabel${sourceLabel.isEmpty ? '' : ' • $sourceLabel'}',
+              label: '$reflowLabel'
+                  '${sourceLabel.isEmpty ? '' : ' • $sourceLabel'}'
+                  '${ocrPage ? ' • ${strings['adaptive_ocr_page_notice']}' : ''}',
               excludeSemantics: true,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1202,16 +1372,26 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
                     ),
                   ),
                   if (sourceLabel.isNotEmpty)
-                    Text(
-                      sourceLabel,
-                      key: const ValueKey('adaptive_source_indicator'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textDirection: fa ? TextDirection.rtl : TextDirection.ltr,
-                      style: TextStyle(
-                        fontFamily: 'Vazirmatn',
-                        fontSize: 11.5,
-                        color: palette.mutedText,
+                    Tooltip(
+                      message: lowOcrConfidence
+                          ? strings['adaptive_ocr_low_confidence']
+                          : '',
+                      child: Text(
+                        lowOcrConfidence
+                            ? '$sourceLabel • ${strings['adaptive_ocr_low_badge']}'
+                            : (ocrPage ? '$sourceLabel • OCR' : sourceLabel),
+                        key: const ValueKey('adaptive_source_indicator'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection:
+                            fa ? TextDirection.rtl : TextDirection.ltr,
+                        style: TextStyle(
+                          fontFamily: 'Vazirmatn',
+                          fontSize: 11.5,
+                          color: lowOcrConfidence
+                              ? Theme.of(context).colorScheme.error
+                              : (ocrPage ? palette.accent : palette.mutedText),
+                        ),
                       ),
                     ),
                 ],
@@ -1312,6 +1492,9 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
               fa: widget.settings.language == AppLanguage.fa,
               settings: widget.settings,
               highlights: widget.highlights,
+              speechState: widget.speechState,
+              speechSourcePage: widget.speechSourcePage,
+              speechBaseOffset: widget.speechBaseOffset,
               loadRegionCrop: widget.document == null ? null : _loadRegionCrop,
               onHighlightRange: widget.onHighlightSelection == null
                   ? null
@@ -1322,6 +1505,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
               onLookupWord: widget.onLookupWord == null
                   ? null
                   : _lookupFromSelection,
+              onReadFromAnchor: widget.onReadFromAnchor,
               onAddNote: widget.documentId == null
                   ? null
                   : (item, start, end) =>
@@ -1385,10 +1569,14 @@ class _AdaptiveReflowPageView extends StatelessWidget {
     required this.fa,
     required this.settings,
     required this.highlights,
+    this.speechState,
+    this.speechSourcePage,
+    this.speechBaseOffset = 0,
     this.loadRegionCrop,
     required this.onHighlightRange,
     required this.onCreateQuote,
     required this.onLookupWord,
+    this.onReadFromAnchor,
     required this.onAddNote,
     required this.onOpenOriginalPage,
   });
@@ -1401,11 +1589,15 @@ class _AdaptiveReflowPageView extends StatelessWidget {
   final bool fa;
   final AppSettings settings;
   final List<PdfHighlight> highlights;
+  final SpeechState? speechState;
+  final int? speechSourcePage;
+  final int speechBaseOffset;
   final Future<ui.Image?> Function(int sourcePage, Rect rect)? loadRegionCrop;
   final AdaptiveSelectionCallback? onHighlightRange;
   final AdaptiveSelectionCallback? onCreateQuote;
   final void Function(AdaptiveReflowItem item, int start, int end, Offset anchor)?
       onLookupWord;
+  final ValueChanged<AdaptiveAnchor>? onReadFromAnchor;
   final AdaptiveSelectionCallback? onAddNote;
   final ValueChanged<int>? onOpenOriginalPage;
 
@@ -1424,8 +1616,15 @@ class _AdaptiveReflowPageView extends StatelessWidget {
             layout.verticalPadding,
             (constraints.maxWidth - layout.contentWidth) / 2,
           );
+          final estimatedContentHeight = page.items.fold<double>(
+            layout.verticalPadding * 2,
+            (sum, item) => sum + item.topGap + item.height,
+          );
+          final needsScroll = estimatedContentHeight > constraints.maxHeight;
           return SingleChildScrollView(
-            physics: const NeverScrollableScrollPhysics(),
+            physics: needsScroll
+                ? const ClampingScrollPhysics()
+                : const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.symmetric(
               horizontal: horizontal,
               vertical: layout.verticalPadding,
@@ -1468,7 +1667,11 @@ class _AdaptiveReflowPageView extends StatelessWidget {
     ).copyWith(color: palette.text);
     final spans = _buildHighlightSpans(item, baseStyle);
     final text = SelectableText.rich(
-      TextSpan(style: baseStyle, children: spans),
+      TextSpan(
+        style: baseStyle,
+        locale: item.rtl ? const Locale('fa') : const Locale('en'),
+        children: spans,
+      ),
       key: ValueKey('adaptive-text-${item.blockId}-${item.blockStart}'),
       textDirection: item.rtl ? TextDirection.rtl : TextDirection.ltr,
       textAlign: TextAlign.start,
@@ -1520,6 +1723,18 @@ class _AdaptiveReflowPageView extends StatelessWidget {
                   onPressed: () {
                     ContextMenuController.removeAny();
                     onAddNote!(item, start, end);
+                  },
+                ),
+              );
+            }
+            if (onReadFromAnchor != null) {
+              items.insert(
+                0,
+                ContextMenuButtonItem(
+                  label: strings['pdf_read_from_here'],
+                  onPressed: () {
+                    ContextMenuController.removeAny();
+                    onReadFromAnchor!(item.anchorAt(start));
                   },
                 ),
               );
@@ -1592,29 +1807,82 @@ class _AdaptiveReflowPageView extends StatelessWidget {
     AdaptiveReflowItem item,
     TextStyle baseStyle,
   ) {
-    if (highlights.isEmpty || item.text.isEmpty) {
-      return [TextSpan(text: item.text)];
-    }
-    final ranges = <({int start, int end, Color color})>[];
-    for (final highlight in highlights) {
-      if (highlight.pageNumber != item.sourcePage) continue;
-      final color = Color(highlight.color);
-      if (highlight.charStart != null && highlight.charEnd != null) {
-        final overlapStart = math.max(highlight.charStart!, item.sourceStart);
-        final overlapEnd = math.min(highlight.charEnd!, item.sourceEnd);
-        if (overlapEnd > overlapStart) {
-          ranges.add((
-            start: (overlapStart - item.sourceStart).clamp(0, item.text.length),
-            end: (overlapEnd - item.sourceStart).clamp(0, item.text.length),
-            color: color,
-          ));
+    final ranges = <({int start, int end, Color color, bool isActiveWord})>[];
+    if (highlights.isNotEmpty && item.text.isNotEmpty) {
+      for (final highlight in highlights) {
+        if (highlight.pageNumber != item.sourcePage) continue;
+        final color = Color(highlight.color);
+        if (highlight.charStart != null && highlight.charEnd != null) {
+          final overlapStart = math.max(highlight.charStart!, item.sourceStart);
+          final overlapEnd = math.min(highlight.charEnd!, item.sourceEnd);
+          if (overlapEnd > overlapStart) {
+            ranges.add((
+              start: (overlapStart - item.sourceStart).clamp(0, item.text.length),
+              end: (overlapEnd - item.sourceStart).clamp(0, item.text.length),
+              color: color,
+              isActiveWord: false,
+            ));
+          }
+        } else if (highlight.rects.any((rect) => rect.overlaps(item.rect))) {
+          final needle = highlight.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+          final idx = needle.isEmpty ? -1 : item.text.indexOf(needle);
+          if (idx >= 0) {
+            ranges.add((
+              start: idx,
+              end: (idx + needle.length).clamp(0, item.text.length),
+              color: color,
+              isActiveWord: false,
+            ));
+          } else {
+            ranges.add((
+              start: 0,
+              end: item.text.length,
+              color: color,
+              isActiveWord: false,
+            ));
+          }
         }
-      } else if (highlight.rects.any((rect) => rect.overlaps(item.rect))) {
-        // Legacy highlights only carry page rectangles; mark the whole block
-        // chunk that overlaps them until it is re-highlighted in adaptive mode.
-        ranges.add((start: 0, end: item.text.length, color: color));
       }
     }
+
+    final activeSpeech = speechState;
+    if (activeSpeech != null &&
+        activeSpeech.isBusy &&
+        speechSourcePage == item.sourcePage &&
+        item.text.isNotEmpty) {
+      final chunk = activeSpeech.activeChunk;
+      if (chunk != null) {
+        final chunkGlobalStart = speechBaseOffset + chunk.start;
+        final chunkGlobalEnd = speechBaseOffset + chunk.end;
+        final oStart = math.max(chunkGlobalStart, item.sourceStart);
+        final oEnd = math.min(chunkGlobalEnd, item.sourceEnd);
+        if (oEnd > oStart) {
+          ranges.add((
+            start: (oStart - item.sourceStart).clamp(0, item.text.length),
+            end: (oEnd - item.sourceStart).clamp(0, item.text.length),
+            color: palette.accent,
+            isActiveWord: false,
+          ));
+        }
+      }
+      final wStart = activeSpeech.activeWordStart;
+      final wEnd = activeSpeech.activeWordEnd;
+      if (wStart != null && wEnd != null && wEnd > wStart) {
+        final wordGlobalStart = speechBaseOffset + wStart;
+        final wordGlobalEnd = speechBaseOffset + wEnd;
+        final oStart = math.max(wordGlobalStart, item.sourceStart);
+        final oEnd = math.min(wordGlobalEnd, item.sourceEnd);
+        if (oEnd > oStart) {
+          ranges.add((
+            start: (oStart - item.sourceStart).clamp(0, item.text.length),
+            end: (oEnd - item.sourceStart).clamp(0, item.text.length),
+            color: const Color(0xFFFACC15),
+            isActiveWord: true,
+          ));
+        }
+      }
+    }
+
     if (ranges.isEmpty) return [TextSpan(text: item.text)];
 
     final boundaries = <int>{0, item.text.length};
@@ -1629,22 +1897,23 @@ class _AdaptiveReflowPageView extends StatelessWidget {
       final start = sorted[i];
       final end = sorted[i + 1];
       if (end <= start) continue;
-      Color? background;
+      ({Color color, bool isActiveWord})? match;
       for (final range in ranges) {
         if (range.start < end && range.end > start) {
-          background = range.color;
-          break;
+          if (match == null || range.isActiveWord) {
+            match = (color: range.color, isActiveWord: range.isActiveWord);
+          }
         }
       }
       final piece = item.text.substring(start, end);
-      if (background == null) {
+      if (match == null) {
         spans.add(TextSpan(text: piece));
       } else {
         spans.add(TextSpan(
           text: piece,
           style: baseStyle.copyWith(
             backgroundColor: Color.alphaBlend(
-              background.withValues(alpha: 0.42),
+              match.color.withValues(alpha: match.isActiveWord ? 0.55 : 0.34),
               palette.background,
             ),
             color: palette.text,

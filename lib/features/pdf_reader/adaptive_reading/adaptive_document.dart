@@ -97,6 +97,7 @@ class AdaptiveBlock {
     this.rect,
     this.fallback = AdaptiveFallbackKind.none,
     this.description,
+    this.ocrConfidence,
   });
 
   final String id;
@@ -121,6 +122,10 @@ class AdaptiveBlock {
   /// Accessible description for figure/image fallbacks when the PDF supplies
   /// one (alt text or a figure label).
   final String? description;
+
+  /// Mean word confidence (0..1) reported by Tesseract when [pageSource] is
+  /// [AdaptivePageSource.ocr]; null for pages with a digital text layer.
+  final double? ocrConfidence;
 
   /// True for cards that stand in for an image or a whole unrecoverable page.
   bool get isVisualFallback =>
@@ -153,6 +158,7 @@ class AdaptiveBlock {
         rect: rect,
         fallback: fallback,
         description: description,
+        ocrConfidence: ocrConfidence,
       );
 
   Map<String, dynamic> toJson() => {
@@ -169,6 +175,7 @@ class AdaptiveBlock {
         'lines': [for (final line in lines) line.toJson()],
         if (fallback != AdaptiveFallbackKind.none) 'fallback': fallback.name,
         if (description != null) 'description': description,
+        if (ocrConfidence != null) 'ocrConfidence': ocrConfidence,
       };
 
   static AdaptiveBlock? fromJson(Object? raw) {
@@ -235,6 +242,9 @@ class AdaptiveBlock {
       description: raw['description'] is String
           ? raw['description'] as String
           : null,
+      ocrConfidence: raw['ocrConfidence'] is num
+          ? (raw['ocrConfidence'] as num).toDouble().clamp(0.0, 1.0).toDouble()
+          : null,
     );
   }
 }
@@ -265,6 +275,58 @@ class AdaptivePageData {
   final bool rtl;
 
   bool get hasText => blocks.any((block) => block.text.isNotEmpty);
+
+  /// Mean Tesseract word confidence (`0..1`) across OCR blocks on this page,
+  /// optionally excluding hidden blocks (such as running headers/footers), or
+  /// `null` when extracted from a native PDF text layer.
+  double? averageOcrConfidence({Set<String> excludeBlockIds = const {}}) {
+    final values = blocks
+        .where((block) => !excludeBlockIds.contains(block.id))
+        .map((block) => block.ocrConfidence)
+        .whereType<double>()
+        .toList();
+    if (values.isEmpty) return null;
+    return values.reduce((a, b) => a + b) / values.length;
+  }
+}
+
+/// Resolves a selection or highlight created on the fixed PDF page back into
+/// canonical `[start, end)` offsets inside [page.sourceText], so highlights
+/// stay word-accurate across reflows.
+({int start, int end})? resolveAdaptiveRangeForHighlight(
+  AdaptivePageData page,
+  String text,
+  List<Rect> rects,
+) {
+  final needle = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (needle.isEmpty || page.sourceText.isEmpty) return null;
+
+  for (final block in page.blocks) {
+    if (block.text.isEmpty || block.rect == null) continue;
+    final overlaps = rects.isEmpty ||
+        rects.any((rect) => rect.overlaps(block.rect!));
+    if (!overlaps) continue;
+    final idx = block.text.indexOf(needle);
+    if (idx >= 0) {
+      return (start: block.charStart + idx, end: block.charStart + idx + needle.length);
+    }
+    final rawTrimmed = text.trim();
+    if (rawTrimmed.isNotEmpty) {
+      final rawIdx = block.text.indexOf(rawTrimmed);
+      if (rawIdx >= 0) {
+        return (
+          start: block.charStart + rawIdx,
+          end: block.charStart + rawIdx + rawTrimmed.length,
+        );
+      }
+    }
+  }
+
+  final globalIdx = page.sourceText.indexOf(needle);
+  if (globalIdx >= 0) {
+    return (start: globalIdx, end: globalIdx + needle.length);
+  }
+  return null;
 }
 
 /// A position in the adaptive document expressed against original page text.

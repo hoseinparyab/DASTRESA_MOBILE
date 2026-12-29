@@ -15,6 +15,7 @@ import 'core/models/app_settings.dart';
 import 'core/widgets/dastresa_loading.dart';
 import 'features/tts/dastresa_audio_handler.dart';
 import 'features/tts/tts_cache.dart';
+import 'superwall_setup.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +27,8 @@ Future<void> main() async {
       systemNavigationBarColor: Colors.transparent,
     ),
   );
+
+  configureSuperwall();
 
   runApp(const _StartupApp());
 }

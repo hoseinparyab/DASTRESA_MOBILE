@@ -562,6 +562,36 @@ void main() {
       expect(figure.id, 'p1-b1');
     });
 
+    test('keeps OCR word confidence on blocks and across JSON', () {
+      final page = buildAdaptivePageFromGeometry(
+        pageNumber: 1,
+        pageWidth: 600,
+        pageHeight: 800,
+        pageRtl: true,
+        source: AdaptivePageSource.ocr,
+        lines: const [
+          AdaptiveGeometryLine(
+            text: 'خط اول متن اسکن‌شده',
+            rect: Rect.fromLTRB(0.1, 0.1, 0.9, 0.15),
+            fontHeight: 10,
+            confidence: 0.9,
+          ),
+          AdaptiveGeometryLine(
+            text: 'خط دوم متن اسکن‌شده',
+            rect: Rect.fromLTRB(0.1, 0.17, 0.9, 0.22),
+            fontHeight: 10,
+            confidence: 0.5,
+          ),
+        ],
+      );
+      expect(page.source, AdaptivePageSource.ocr);
+      expect(page.blocks, hasLength(1));
+      expect(page.blocks.single.ocrConfidence, closeTo(0.7, 1e-9));
+      final restored = AdaptiveBlock.fromJson(page.blocks.single.toJson())!;
+      expect(restored.ocrConfidence, closeTo(0.7, 1e-9));
+      expect(restored.text, page.blocks.single.text);
+    });
+
     test('produces explicit fallbacks for empty, scanned and failed pages', () {
       final empty = buildAdaptivePageFromGeometry(
         pageNumber: 4,
@@ -854,6 +884,89 @@ void main() {
       expect(lastPageItems.last.isBlockEnd, isTrue);
       expect(result.pages.first.items.first.blockId, 'p1-b0');
       expect(result.pages.first.items.first.isContinuation, isFalse);
+    });
+
+    test('chunks tile every block exactly once across fonts and rotation', () {
+      final pages = [
+        _sourcePage(1, [
+          _linesBlock(id: 'p1-b0', lineTexts: ['عنوان بخش'], headingLevel: 1),
+          _linesBlock(id: 'p1-b1', lineTexts: [_persianParagraph(sentences: 6)]),
+        ]),
+        _sourcePage(2, [
+          _linesBlock(id: 'p2-b0', lineTexts: [_persianParagraph(sentences: 5)]),
+          _linesBlock(id: 'p2-b1', lineTexts: ['نکتهٔ پایانی سند.']),
+        ]),
+      ];
+
+      for (final layout in [
+        _layout(fontSize: 18),
+        _layout(fontSize: 24),
+        _layout(fontSize: 32),
+        _layout(fontSize: 48),
+        _layout(fontSize: 24, width: 600, height: 280),
+      ]) {
+        final result = paginateAdaptiveDocument(
+          sourcePages: pages,
+          layout: layout,
+        );
+        // No empty virtual pages.
+        expect(result.pages, isNotEmpty);
+        expect(result.pages.every((page) => page.items.isNotEmpty), isTrue);
+
+        final order = <String>[];
+        final chunks = <String, List<AdaptiveReflowItem>>{};
+        for (final item in _allItems(result)) {
+          if (!chunks.containsKey(item.blockId)) order.add(item.blockId);
+          chunks.putIfAbsent(item.blockId, () => []).add(item);
+        }
+        // Reading order is preserved across source pages and blocks.
+        expect(order, ['p1-b0', 'p1-b1', 'p2-b0', 'p2-b1']);
+
+        for (final page in pages) {
+          for (final block in page.blocks) {
+            final blockChunks = chunks[block.id]!;
+            // Only whitespace may sit before the first or after the last chunk.
+            expect(
+              block.text.substring(0, blockChunks.first.blockStart).trim(),
+              isEmpty,
+            );
+            expect(
+              block.text.substring(blockChunks.last.blockEnd).trim(),
+              isEmpty,
+            );
+            for (var i = 0; i < blockChunks.length; i++) {
+              final chunk = blockChunks[i];
+              expect(chunk.blockStart, lessThan(chunk.blockEnd));
+              expect(
+                chunk.text,
+                block.text.substring(chunk.blockStart, chunk.blockEnd),
+              );
+              expect(
+                page.sourceText.substring(chunk.sourceStart, chunk.sourceEnd),
+                chunk.text,
+              );
+              // Gaps between chunks are whitespace only: nothing is skipped
+              // and nothing overlaps.
+              if (i > 0) {
+                expect(
+                  block.text
+                      .substring(blockChunks[i - 1].blockEnd, chunk.blockStart)
+                      .trim(),
+                  isEmpty,
+                );
+              }
+            }
+          }
+        }
+
+        // Every virtual page's start anchor round-trips to that page.
+        for (var i = 0; i < result.pages.length; i++) {
+          final start = result.pages[i].startAnchor;
+          if (start != null) {
+            expect(adaptivePageIndexForAnchor(result, start), i);
+          }
+        }
+      }
     });
 
     test('increases page count for font sizes 18, 24, 32 and 48', () {
@@ -1696,6 +1809,42 @@ void main() {
       );
       expect(selectable.textSpan!.style!.fontSize, closeTo(32, 0.01));
       expect(selectable.textSpan!.style!.fontFamily, isNull);
+    });
+
+    testWidgets('OCR source pages are labelled in the reflow toolbar',
+        (tester) async {
+      _phoneSurface(tester);
+      SharedPreferences.setMockInitialValues({});
+      final page = _sourcePage(
+        1,
+        [_linesBlock(id: 'p1-b0', lineTexts: ['متن اسکن‌شده برای آزمون.'])],
+        source: AdaptivePageSource.ocr,
+      );
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(_localizedApp(AdaptiveReaderView(
+        pageLoader: _mapLoader({1: page}),
+        sourcePageCount: 1,
+        documentId: 'ocr-doc',
+        title: 'سند',
+        initialPage: 1,
+        settings: const AppSettings(
+          fontScale: 1,
+          readerMargin: 20,
+          themeId: ReaderThemeId.light,
+        ),
+        palette: ReaderPalette.of(ReaderThemeId.light),
+      )));
+      await _pumpAdaptive(tester);
+
+      final indicator = tester.widget<Text>(
+        find.byKey(const ValueKey('adaptive_source_indicator')),
+      );
+      expect(indicator.data, contains('OCR'));
+      expect(
+        find.bySemanticsLabel(RegExp('OCR', dotAll: true)),
+        findsOneWidget,
+      );
+      semantics.dispose();
     });
 
     testWidgets('cancelled extraction does not surface stale pages',

@@ -8,6 +8,10 @@ import 'package:dastresa_mobile/core/settings/settings_repository.dart';
 import 'package:dastresa_mobile/core/utils/persian_text.dart';
 import 'package:dastresa_mobile/core/utils/text_chunker.dart';
 import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_document.dart';
+import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_extractor.dart';
+import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_paginator.dart';
+import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_reader_view.dart';
+import 'package:dastresa_mobile/core/contracts/speech_engine.dart';
 import 'package:dastresa_mobile/features/pdf_reader/pdf_focus_card.dart';
 import 'package:dastresa_mobile/features/pdf_reader/pdf_highlights.dart';
 import 'package:dastresa_mobile/features/pdf_reader/pdf_speech_sync.dart';
@@ -256,6 +260,197 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('pdf-reset-view-button')));
       await tester.pump();
       expect(resetViewCalled, isTrue);
+    });
+  });
+
+  group('Strict Dynamic Reflow & Extraction Guarantees (P0-02..P1-07)', () {
+    test('verifyReflowCoverage preserves 100% Persian/BiDi/ZWNJ content across font sizes 12..48', () {
+      const lines = [
+        AdaptiveGeometryLine(
+          text: 'فصل اول: کتاب\u200cخوان دسترسا و بازچینی پویا',
+          rect: Rect.fromLTRB(0.1, 0.08, 0.9, 0.14),
+          fontHeight: 18,
+        ),
+        AdaptiveGeometryLine(
+          text: 'در این آزمایش عبارت انگلیسی (Dynamic Reflow 2026) به همراه اعداد ۱۲۳ و نیم\u200cفاصله حفظ می\u200cشود.',
+          rect: Rect.fromLTRB(0.1, 0.18, 0.9, 0.24),
+          fontHeight: 12,
+        ),
+        AdaptiveGeometryLine(
+          text: 'افزایش اندازه فونت باید بدون حذف یا تکرار هیچ کلمه\u200cای تعداد صفحات مجازی را بیشتر کند و متن را دوباره بشکند.',
+          rect: Rect.fromLTRB(0.1, 0.26, 0.9, 0.32),
+          fontHeight: 12,
+        ),
+        AdaptiveGeometryLine(
+          text: 'هر خط و هر پاراگراف در صفحه منبع نگاشت دقیق و جای مطالعه پایدار دارد.',
+          rect: Rect.fromLTRB(0.1, 0.34, 0.9, 0.40),
+          fontHeight: 12,
+        ),
+      ];
+      final sourcePage = buildAdaptivePageFromGeometry(
+        pageNumber: 1,
+        pageWidth: 600,
+        pageHeight: 800,
+        pageRtl: true,
+        lines: lines,
+      );
+
+      final counts = <int, int>{};
+      for (final fontSize in const [12.0, 16.0, 18.0, 24.0, 32.0, 48.0]) {
+        final layout = AdaptiveLayout(
+          fontSize: fontSize,
+          lineHeight: 1.8,
+          paragraphSpacing: 16,
+          fontFamily: 'Vazirmatn',
+          contentWidth: 320,
+          contentHeight: 280,
+          verticalPadding: 14,
+        );
+        final result = paginateAdaptiveDocument(
+          sourcePages: [sourcePage],
+          layout: layout,
+        );
+        expect(
+          verifyReflowCoverage([sourcePage], result),
+          isTrue,
+          reason: 'Coverage invariant failed at fontSize=$fontSize',
+        );
+        counts[fontSize.round()] = result.reflowPageCount;
+      }
+
+      expect(counts[12]!, lessThanOrEqualTo(counts[18]!));
+      expect(counts[18]!, lessThanOrEqualTo(counts[24]!));
+      expect(counts[24]!, lessThan(counts[48]!));
+    });
+
+    test('corrupt text layer is rejected cleanly for OCR fallback', () {
+      expect(isCorruptPdfTextLayer('سلام دنیا Hello 123'), isFalse);
+      expect(
+        isCorruptPdfTextLayer('\uFFFD\uFFFD\uFFFD\uE001\uE002\uE003\uFFFD\uE004\uFFFD'),
+        isTrue,
+      );
+    });
+
+    test('running headers/footers detected conservatively only on >=3 repeating pages', () {
+      List<AdaptivePageData> buildDoc(int count) => [
+            for (var p = 1; p <= count; p++)
+              buildAdaptivePageFromGeometry(
+                pageNumber: p,
+                pageWidth: 600,
+                pageHeight: 800,
+                pageRtl: true,
+                lines: [
+                  const AdaptiveGeometryLine(
+                    text: 'فصل دوم — معماری سیستم',
+                    rect: Rect.fromLTRB(0.15, 0.03, 0.85, 0.06),
+                    fontHeight: 10,
+                  ),
+                  AdaptiveGeometryLine(
+                    text: 'متن اصلی صفحه $p که نباید هرگز پنهان شود.',
+                    rect: const Rect.fromLTRB(0.1, 0.25, 0.9, 0.35),
+                    fontHeight: 12,
+                  ),
+                  AdaptiveGeometryLine(
+                    text: 'صفحه $p',
+                    rect: const Rect.fromLTRB(0.45, 0.93, 0.55, 0.96),
+                    fontHeight: 10,
+                  ),
+                ],
+              ),
+          ];
+
+      expect(detectRunningHeaderFooterBlockIds(buildDoc(2)), isEmpty);
+      final hidden = detectRunningHeaderFooterBlockIds(buildDoc(4));
+      expect(hidden, isNotEmpty);
+      // Body paragraph blocks must never appear in hidden header/footer IDs.
+      for (final page in buildDoc(4)) {
+        final body = page.blocks.firstWhere((b) => b.text.contains('متن اصلی'));
+        expect(hidden.contains(body.id), isFalse);
+      }
+    });
+
+    test('resolveAdaptiveRangeForHighlight connects Fixed PDF highlights into Reflow source offsets', () {
+      final page = buildAdaptivePageFromGeometry(
+        pageNumber: 2,
+        pageWidth: 600,
+        pageHeight: 800,
+        pageRtl: true,
+        lines: const [
+          AdaptiveGeometryLine(
+            text: 'درود بر دنیای خواندن دسترس‌پذیر برای همگان.',
+            rect: Rect.fromLTRB(0.1, 0.2, 0.9, 0.26),
+            fontHeight: 12,
+          ),
+        ],
+      );
+      final range = resolveAdaptiveRangeForHighlight(
+        page,
+        'خواندن دسترس‌پذیر',
+        const [Rect.fromLTRB(0.3, 0.2, 0.6, 0.26)],
+      );
+      expect(range, isNotNull);
+      expect(
+        page.sourceText.substring(range!.start, range.end),
+        'خواندن دسترس‌پذیر',
+      );
+    });
+
+    testWidgets('AdaptiveReaderView renders OCR low-confidence badge and reversible header notice + active TTS', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 860);
+      addTearDown(tester.view.reset);
+
+      final pages = [
+        for (var p = 1; p <= 3; p++)
+          buildAdaptivePageFromGeometry(
+            pageNumber: p,
+            pageWidth: 600,
+            pageHeight: 800,
+            pageRtl: true,
+            source: AdaptivePageSource.ocr,
+            lines: [
+              const AdaptiveGeometryLine(
+                text: 'عنوان کتاب تکراری',
+                rect: Rect.fromLTRB(0.2, 0.03, 0.8, 0.06),
+                fontHeight: 10,
+                confidence: 0.9,
+              ),
+              AdaptiveGeometryLine(
+                text: 'پاراگراف نخست در صفحه $p با دقت پایین برای آزمایش.',
+                rect: const Rect.fromLTRB(0.1, 0.2, 0.9, 0.28),
+                fontHeight: 12,
+                confidence: 0.45,
+              ),
+            ],
+          ),
+      ];
+
+      await tester.pumpWidget(
+        _testApp(
+          AdaptiveReaderView(
+            sourcePageCount: 3,
+            pageLoader: (page, _) async => pages[page - 1],
+            title: 'تست OCR',
+            initialPage: 1,
+            settings: const AppSettings(fontScale: 1.0),
+            palette: ReaderPalette.of(ReaderThemeId.dark),
+            speechState: const SpeechState(
+              isPlaying: true,
+              activeChunk: TtsChunk(text: 'پاراگراف نخست', start: 0, end: 13),
+            ),
+            speechSourcePage: 1,
+            speechBaseOffset: 18,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('adaptive_headers_toggle')), findsOneWidget);
+      expect(find.textContaining('OCR • دقت پایین'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('adaptive_headers_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('عنوان کتاب تکراری'), findsWidgets);
     });
   });
 }

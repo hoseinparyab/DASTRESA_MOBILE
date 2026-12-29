@@ -37,6 +37,7 @@ class AdaptiveGeometryLine {
     this.semanticType,
     this.headingLevel,
     this.table = false,
+    this.confidence,
   });
 
   /// Logical text of the line (Persian in reading order, Latin left-to-right).
@@ -54,6 +55,9 @@ class AdaptiveGeometryLine {
 
   /// True when the line belongs to a tagged table.
   final bool table;
+
+  /// Mean word confidence (0..1) from Tesseract for OCR lines.
+  final double? confidence;
 }
 
 /// An image placement that should get an accessible fallback card.
@@ -150,6 +154,82 @@ final RegExp _listPrefix = RegExp(
 );
 final RegExp _sentenceEnd = RegExp(r'[\.!\?؟…:؛;]$');
 final RegExp _meaningfulCharacter = RegExp(r'[\p{L}\p{N}]', unicode: true);
+final RegExp _headerFooterDigits = RegExp(r'[0-9\u06F0-\u06F9\u0660-\u0669]+');
+
+/// Detects corrupt/ToUnicode-broken PDF text layers (excessive replacement or
+/// private-use glyphs) so extraction can safely fall back to OCR.
+bool isCorruptPdfTextLayer(String rawText) {
+  if (rawText.isEmpty) return false;
+  var nonSpace = 0;
+  var corrupt = 0;
+  for (final rune in rawText.runes) {
+    if (rune <= 0x20 || rune == 0xA0 || rune == 0xFEFF) continue;
+    nonSpace++;
+    if (rune == 0xFFFD || (rune >= 0xE000 && rune <= 0xF8FF)) {
+      corrupt++;
+    }
+  }
+  if (nonSpace == 0) return false;
+  return corrupt > math.max(2, nonSpace * 0.25);
+}
+
+/// Conservatively identifies repeated running headers and footers across
+/// multi-page documents (`>= 3` pages) inside the top/bottom 11% page bands.
+/// Returns the matching block IDs so the UI can hide them reversibly with an
+/// explicit user notice instead of silently discarding content.
+Set<String> detectRunningHeaderFooterBlockIds(
+  Iterable<AdaptivePageData> pages,
+) {
+  final list = pages.toList();
+  if (list.length < 3) return const {};
+
+  final minPages = math.max(3, (list.length * 0.4).ceil());
+  final topBuckets = <String, Set<int>>{};
+  final bottomBuckets = <String, Set<int>>{};
+  final candidates = <({String id, int page, String key, bool isTop})>[];
+
+  String patternKey(String raw) => raw
+      .replaceAll(_headerFooterDigits, '#')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .toLowerCase();
+
+  for (final page in list) {
+    for (final block in page.blocks) {
+      if (block.isVisualFallback || block.type == AdaptiveBlockType.table) {
+        continue;
+      }
+      final trimmed = block.text.trim();
+      if (trimmed.isEmpty || trimmed.length > 96 || block.lines.length > 2) {
+        continue;
+      }
+      final rect = block.rect;
+      if (rect == null || rect.height > 0.12) continue;
+      final inTop = rect.bottom <= 0.115;
+      final inBottom = rect.top >= 0.885;
+      if (!inTop && !inBottom) continue;
+      final key = patternKey(trimmed);
+      if (key.isEmpty || key == '#') continue;
+      candidates.add((id: block.id, page: page.pageNumber, key: key, isTop: inTop));
+      if (inTop) {
+        topBuckets.putIfAbsent(key, () => <int>{}).add(page.pageNumber);
+      } else {
+        bottomBuckets.putIfAbsent(key, () => <int>{}).add(page.pageNumber);
+      }
+    }
+  }
+
+  final result = <String>{};
+  for (final candidate in candidates) {
+    final pagesMatched = candidate.isTop
+        ? topBuckets[candidate.key]
+        : bottomBuckets[candidate.key];
+    if (pagesMatched != null && pagesMatched.length >= minPages) {
+      result.add(candidate.id);
+    }
+  }
+  return result;
+}
 
 bool _endsSentence(String text) => _sentenceEnd.hasMatch(text.trimRight());
 
@@ -242,6 +322,7 @@ AdaptivePageData buildAdaptivePageFromGeometry({
       semanticType: line.semanticType,
       headingLevel: line.headingLevel,
       table: line.table,
+      confidence: line.confidence,
     );
     final work = _WorkLine(trimmed, line.fontHeight ?? rect.height * safeHeight);
     work.bottom = math.max(work.bottom, work.top + 1);
@@ -593,6 +674,13 @@ AdaptivePageData buildAdaptivePageFromGeometry({
     final union = blockLines.isEmpty
         ? (rectOverride ?? const Rect.fromLTRB(0, 0, 1, 1))
         : unionRects(blockLines.map((line) => line.source.rect));
+    final confidences = blockLines
+        .map((line) => line.source.confidence)
+        .whereType<double>()
+        .toList();
+    final blockConfidence = confidences.isEmpty
+        ? null
+        : confidences.reduce((a, b) => a + b) / confidences.length;
     return AdaptiveBlock(
       id: 'p$pageNumber-b$blockSequence',
       pageNumber: pageNumber,
@@ -607,6 +695,7 @@ AdaptivePageData buildAdaptivePageFromGeometry({
       rect: union,
       fallback: fallback,
       description: description,
+      ocrConfidence: blockConfidence,
     );
   }
 
@@ -666,7 +755,13 @@ AdaptivePageData buildAdaptivePageFromGeometry({
         final previous = current.last;
         final previousType = currentType!;
         final topDelta = line.top - previous.top;
+        final verticalGap = line.top - previous.bottom;
         final pivot = math.max(previous.height, line.height);
+        final crossingMarginBand =
+            (previous.bottom <= safeHeight * 0.115 &&
+                line.top > safeHeight * 0.115) ||
+            (previous.bottom < safeHeight * 0.885 &&
+                line.top >= safeHeight * 0.885);
         var shouldBreak = false;
         if (type == AdaptiveBlockType.heading ||
             previousType == AdaptiveBlockType.heading) {
@@ -676,8 +771,12 @@ AdaptivePageData buildAdaptivePageFromGeometry({
           if (!sameHeading || topDelta > pivot * 1.55) shouldBreak = true;
         } else if (type != previousType) {
           shouldBreak = true;
+        } else if (crossingMarginBand &&
+            verticalGap > math.max(previous.height, medianFontHeight) * 1.5) {
+          shouldBreak = true;
         } else {
-          if (topDelta > medianAdvance * 1.45 && topDelta > pivot * 1.72) {
+          if (topDelta > pivot * 2.8 ||
+              (topDelta > medianAdvance * 1.45 && topDelta > pivot * 1.72)) {
             shouldBreak = true;
           } else if (previous.width < flowMaxWidth * 0.78 &&
               _endsSentence(previous.text) &&
@@ -817,9 +916,13 @@ class AdaptiveExtractor {
     }
     checkCancelled();
     final rawText = raw?.fullText ?? '';
-    final meaningful = _meaningfulCharacter.allMatches(rawText).length;
+    final corruptLayer = isCorruptPdfTextLayer(rawText);
+    final meaningful = corruptLayer
+        ? 0
+        : _meaningfulCharacter.allMatches(rawText).length;
 
-    final aligned = raw == null ? null : _alignedGlyphs(raw);
+    final aligned =
+        (raw == null || corruptLayer) ? null : _alignedGlyphs(raw);
 
     // Pages with a usable text layer.
     if (meaningful >= 3 && aligned != null) {
@@ -888,11 +991,20 @@ class AdaptiveExtractor {
             line.bounds.bottom.clamp(0.0, 1.0),
           );
           if (rect.width <= 0 || rect.height <= 0) continue;
+          final wordConfidences = line.words
+              .map((word) => word.confidence)
+              .whereType<double>()
+              .toList();
+          final lineConfidence = wordConfidences.isEmpty
+              ? null
+              : wordConfidences.reduce((a, b) => a + b) /
+                  wordConfidences.length;
           ocrLines.add(
             AdaptiveGeometryLine(
               text: text,
               rect: rect,
               fontHeight: rect.height * height * 0.72,
+              confidence: lineConfidence,
             ),
           );
         }

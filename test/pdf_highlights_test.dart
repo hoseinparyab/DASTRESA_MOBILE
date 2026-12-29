@@ -107,6 +107,29 @@ void main() {
       expect(parseHocr(_hocr, 0, 1400).words, isEmpty);
     });
 
+    test('keeps Tesseract word confidence from x_wconf', () {
+      const xml = '''
+<div class='ocr_page' title='bbox 0 0 1000 1400'>
+<span class='ocr_line' title='bbox 100 200 900 260'>
+<span class='ocrx_word' title='bbox 750 200 900 260; x_wconf 92'>سلام</span>
+<span class='ocrx_word' title='bbox 600 205 740 255; x_wconf 41'>دنیا</span>
+<span class='ocrx_word' title='bbox 100 400 250 450'>بدون</span>
+</span>
+</div>
+''';
+      final parsed = parseHocr(xml, 1000, 1400);
+      expect(parsed.words, hasLength(3));
+      final byText = {
+        for (final word in parsed.words) word.text: word.confidence,
+      };
+      expect(byText['سلام'], closeTo(0.92, 1e-9));
+      expect(byText['دنیا'], closeTo(0.41, 1e-9));
+      expect(byText['بدون'], isNull);
+      // Confidence travels with the reading-order word objects.
+      expect(parsed.words.first.text, 'سلام');
+      expect(parsed.words.first.confidence, closeTo(0.92, 1e-9));
+    });
+
     test('selects a word, then extends across lines with one rect per line', () {
       final parsed = parseHocr(_hocr, 1000, 1400);
 
