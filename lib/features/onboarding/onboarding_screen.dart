@@ -32,10 +32,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedProfile = ref.read(settingsControllerProvider).profileId;
+    final current = ref.read(settingsControllerProvider);
+    _selectedProfile = AccessibilityProfile.byId(current.profileId).id;
+    _combinedProfiles = List<String>.of(current.combinedProfileIds);
   }
 
   late String _selectedProfile;
+  late List<String> _combinedProfiles;
 
   void _syncLockScreenSecurity(int page) {
     final shouldSecure = page == 2;
@@ -103,10 +106,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         await ref.read(secureConfigStoreProvider).setSettingsPin(pin);
       }
       final current = ref.read(settingsControllerProvider);
-      final profile = AccessibilityProfile.byId(_selectedProfile);
+      final updated = AccessibilityProfile.applyCombinationTo(
+        current,
+        primaryId: _selectedProfile,
+        combinedIds: _combinedProfiles,
+      );
       await ref
           .read(settingsControllerProvider.notifier)
-          .completeOnboarding(profile.applyTo(current));
+          .completeOnboarding(updated);
       unawaited(recordOnboardingCompleted());
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -160,11 +167,39 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       _ProfilePage(
                         fa: settings.language == AppLanguage.fa,
                         selected: _selectedProfile,
+                        combined: _combinedProfiles,
                         onSelected: (id) {
-                          setState(() => _selectedProfile = id);
+                          final normalized = AccessibilityProfile.byId(id).id;
+                          setState(() {
+                            _selectedProfile = normalized;
+                            _combinedProfiles.remove(normalized);
+                          });
                           ref
                               .read(settingsControllerProvider.notifier)
-                              .applyProfile(id);
+                              .applyProfiles(
+                                primaryId: normalized,
+                                combinedIds: _combinedProfiles,
+                              );
+                        },
+                        onToggleCombine: (id) {
+                          final normalized = AccessibilityProfile.byId(id).id;
+                          if (normalized == _selectedProfile ||
+                              normalized == 'custom') {
+                            return;
+                          }
+                          setState(() {
+                            if (_combinedProfiles.contains(normalized)) {
+                              _combinedProfiles.remove(normalized);
+                            } else {
+                              _combinedProfiles.add(normalized);
+                            }
+                          });
+                          ref
+                              .read(settingsControllerProvider.notifier)
+                              .applyProfiles(
+                                primaryId: _selectedProfile,
+                                combinedIds: _combinedProfiles,
+                              );
                         },
                       ),
                       _LockPage(
@@ -372,37 +407,48 @@ class _ProfilePage extends StatelessWidget {
   const _ProfilePage({
     required this.fa,
     required this.selected,
+    required this.combined,
     required this.onSelected,
+    required this.onToggleCombine,
   });
 
   final bool fa;
   final String selected;
+  final List<String> combined;
   final ValueChanged<String> onSelected;
+  final ValueChanged<String> onToggleCombine;
 
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
     final theme = Theme.of(context);
+    final profiles = [
+      ...AccessibilityProfile.coreProfiles,
+      ...AccessibilityProfile.advancedProfiles,
+      AccessibilityProfile.custom,
+    ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
       children: [
         Semantics(
           header: true,
           child: Text(
-            strings['onboarding_profile_title'],
-            style: theme.textTheme.displaySmall?.copyWith(fontSize: 32),
+            strings['a11y_selector_title'],
+            style: theme.textTheme.displaySmall?.copyWith(fontSize: 30),
           ),
         ),
-        const SizedBox(height: 12),
-        Text(strings['onboarding_profile_body'],
-            style: theme.textTheme.bodyLarge),
-        const SizedBox(height: 22),
-        for (final profile in AccessibilityProfile.all)
+        const SizedBox(height: 10),
+        Text(
+          strings['a11y_selector_disclaimer'],
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 20),
+        for (final profile in profiles)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Semantics(
               button: true,
-              selected: selected == profile.id,
+              selected: selected == profile.id || combined.contains(profile.id),
               label: profile.label(fa),
               hint: profile.description(fa),
               child: InkWell(
@@ -413,55 +459,75 @@ class _ProfilePage extends StatelessWidget {
                       ? Duration.zero
                       : const Duration(milliseconds: 180),
                   curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: selected == profile.id
+                    color: (selected == profile.id || combined.contains(profile.id))
                         ? theme.colorScheme.primary.withValues(alpha: 0.12)
                         : theme.cardColor,
                     borderRadius: BorderRadius.circular(22),
                     border: Border.all(
-                      color: selected == profile.id
+                      color: (selected == profile.id || combined.contains(profile.id))
                           ? theme.colorScheme.primary
                           : theme.colorScheme.outline,
-                      width: selected == profile.id ? 2.2 : 1.2,
+                      width: (selected == profile.id || combined.contains(profile.id))
+                          ? 2.2
+                          : 1.2,
                     ),
                   ),
-                  child: Row(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        selected == profile.id
-                            ? Icons.radio_button_checked_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 30,
-                        color: selected == profile.id
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            selected == profile.id
+                                ? Icons.radio_button_checked_rounded
+                                : (combined.contains(profile.id)
+                                    ? Icons.check_box_rounded
+                                    : Icons.radio_button_unchecked_rounded),
+                            size: 28,
+                            color: (selected == profile.id ||
+                                    combined.contains(profile.id))
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  profile.label(fa),
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  profile.description(fa),
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              profile.label(fa),
-                              style: theme.textTheme.titleLarge,
+                      if (selected != 'custom' &&
+                          profile.id != selected &&
+                          !profile.isCustom) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: FilterChip(
+                            label: Text(
+                              combined.contains(profile.id)
+                                  ? strings['a11y_combined_badge']
+                                  : strings['a11y_combine_action'],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              profile.description(fa),
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              fa
-                                  ? 'اندازه متن ${(profile.fontScale * 100).round()}٪'
-                                  : 'Text size ${(profile.fontScale * 100).round()}%',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ],
+                            selected: combined.contains(profile.id),
+                            onSelected: (_) => onToggleCombine(profile.id),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

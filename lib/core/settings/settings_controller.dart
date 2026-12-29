@@ -8,31 +8,92 @@ class SettingsController extends StateNotifier<AppSettings> {
   SettingsController(this._repository) : super(_repository.load());
 
   final SettingsRepository _repository;
+  final List<AppSettings> _undoStack = [];
+  static const int _maxUndoDepth = 8;
 
-  Future<void> update(AppSettings next) async {
+  bool get canUndo => _undoStack.isNotEmpty;
+
+  void _recordUndo(AppSettings snapshot) {
+    _undoStack.add(snapshot);
+    if (_undoStack.length > _maxUndoDepth) {
+      _undoStack.removeAt(0);
+    }
+  }
+
+  Future<void> update(AppSettings next, {bool recordUndo = false}) async {
+    if (recordUndo && state != next) {
+      _recordUndo(state);
+    }
     state = next;
     await _repository.save(next);
   }
 
-  Future<void> patch(AppSettings Function(AppSettings current) transform) =>
-      update(transform(state));
+  Future<void> patch(
+    AppSettings Function(AppSettings current) transform, {
+    bool recordUndo = false,
+  }) =>
+      update(transform(state), recordUndo: recordUndo);
 
-  Future<void> applyProfile(String profileId) =>
-      update(AccessibilityProfile.byId(profileId).applyTo(state));
+  Future<bool> undoLastChange() async {
+    if (_undoStack.isEmpty) return false;
+    final previous = _undoStack.removeLast();
+    state = previous;
+    await _repository.save(previous);
+    return true;
+  }
+
+  Future<void> applyProfile(String profileId) => update(
+        AccessibilityProfile.byId(profileId).applyTo(state),
+        recordUndo: true,
+      );
+
+  Future<void> applyProfiles({
+    required String primaryId,
+    List<String> combinedIds = const [],
+  }) =>
+      update(
+        AccessibilityProfile.applyCombinationTo(
+          state,
+          primaryId: primaryId,
+          combinedIds: combinedIds,
+        ),
+        recordUndo: true,
+      );
+
+  Future<void> toggleCombinedProfile(String profileId) {
+    final normalized = AccessibilityProfile.byId(profileId).id;
+    if (normalized == 'custom') return Future.value();
+    final primary = AccessibilityProfile.byId(state.profileId).id;
+    if (primary == 'custom') {
+      return applyProfiles(primaryId: normalized);
+    }
+    if (normalized == primary) return Future.value();
+    final currentCombined = List<String>.of(state.combinedProfileIds);
+    if (currentCombined.contains(normalized)) {
+      currentCombined.remove(normalized);
+    } else {
+      currentCombined.add(normalized);
+    }
+    return applyProfiles(primaryId: primary, combinedIds: currentCombined);
+  }
 
   Future<void> setLanguage(AppLanguage language) =>
       patch((s) => s.copyWith(language: language));
 
   /// Applies [theme] to the reading experience and keeps the fixed-layout PDF
   /// appearance flags in sync: dark renders PDF pages inverted, high contrast
-  /// applies the contrast filter, and light/sepia show the original page.
+  /// applies the contrast filter, and light/paper/sepia/cool/warmGray keep
+  /// gentle paper tones or original pages.
   Future<void> setTheme(ReaderThemeId theme) => patch(
         (s) => s.copyWith(
           themeId: theme,
           profileId: 'custom',
-          invertPdf: theme == ReaderThemeId.dark,
-          highContrastPdf: theme == ReaderThemeId.highContrast,
+          invertPdf:
+              theme == ReaderThemeId.dark || theme == ReaderThemeId.amberDark,
+          highContrastPdf: theme == ReaderThemeId.highContrast ||
+              theme == ReaderThemeId.pureHigh,
         ),
+        recordUndo: true,
       );
 
   Future<void> setReaderTypography({
@@ -40,6 +101,7 @@ class SettingsController extends StateNotifier<AppSettings> {
     double? lineHeight,
     double? paragraphSpacing,
     double? readerMargin,
+    double? readerWidthFactor,
     String? fontFamily,
   }) =>
       patch(
@@ -49,22 +111,67 @@ class SettingsController extends StateNotifier<AppSettings> {
           lineHeight: lineHeight,
           paragraphSpacing: paragraphSpacing,
           readerMargin: readerMargin,
+          readerWidthFactor: readerWidthFactor,
           readerFontFamily: fontFamily,
+        ),
+        recordUndo: true,
+      );
+
+  Future<void> toggleRuler() => patch(
+        (s) => s.copyWith(showReadingRuler: !s.showReadingRuler),
+        recordUndo: true,
+      );
+
+  Future<void> setRulerConfig({int? lines, double? dimAmount}) => patch(
+        (s) => s.copyWith(
+          rulerLines: lines,
+          rulerDimAmount: dimAmount,
+          rulerHeightFraction: lines == null
+              ? s.rulerHeightFraction
+              : (lines == 1 ? 0.08 : 0.14),
         ),
       );
 
-  Future<void> toggleRuler() =>
-      patch((s) => s.copyWith(showReadingRuler: !s.showReadingRuler));
-
-  Future<void> toggleInvertPdf() =>
-      patch((s) => s.copyWith(invertPdf: !s.invertPdf, profileId: 'custom'));
+  Future<void> toggleInvertPdf() => patch(
+        (s) => s.copyWith(invertPdf: !s.invertPdf, profileId: 'custom'),
+        recordUndo: true,
+      );
 
   Future<void> toggleHighContrastPdf() => patch(
         (s) => s.copyWith(
           highContrastPdf: !s.highContrastPdf,
           profileId: 'custom',
         ),
+        recordUndo: true,
       );
+
+  Future<void> setPreserveOriginalImagesInPdf(bool value) => patch(
+        (s) => s.copyWith(preserveOriginalImagesInPdf: value),
+        recordUndo: true,
+      );
+
+  Future<void> setColorDistinctionMode(bool value) => patch(
+        (s) => s.copyWith(colorDistinctionMode: value),
+        recordUndo: true,
+      );
+
+  Future<void> setFocusMode(bool value) => patch(
+        (s) => s.copyWith(focusMode: value),
+        recordUndo: true,
+      );
+
+  Future<void> setReduceMotion(bool value) => patch(
+        (s) => s.copyWith(reduceMotion: value),
+        recordUndo: true,
+      );
+
+  Future<void> setOneHandedControls(bool value) => patch(
+        (s) => s.copyWith(oneHandedControls: value),
+        recordUndo: true,
+      );
+
+  Future<void> setStudyBreakMinutes(int minutes) =>
+      patch((s) => s.copyWith(studyBreakMinutes: minutes));
 
   Future<void> setPdfVisuals({
     double? brightness,
@@ -89,11 +196,14 @@ class SettingsController extends StateNotifier<AppSettings> {
         (s) => s.copyWith(
           profileId: 'custom',
           themeId: s.themeId == ReaderThemeId.sepia ||
-                  s.themeId == ReaderThemeId.highContrast
+                  s.themeId == ReaderThemeId.highContrast ||
+                  s.themeId == ReaderThemeId.pureHigh ||
+                  s.themeId == ReaderThemeId.amberDark
               ? ReaderThemeId.dark
               : s.themeId,
           fontScale: 1.35,
           readerMargin: 20,
+          readerWidthFactor: 1.0,
           invertPdf: false,
           highContrastPdf: false,
           pdfBrightness: 0.0,
@@ -101,6 +211,7 @@ class SettingsController extends StateNotifier<AppSettings> {
           showReadingRuler: false,
           rulerHeightFraction: 0.12,
         ),
+        recordUndo: true,
       );
 
   /// Resets reading preferences while keeping user contacts, history, and
@@ -113,6 +224,7 @@ class SettingsController extends StateNotifier<AppSettings> {
           contacts: s.contacts,
           recentDocuments: s.recentDocuments,
         ),
+        recordUndo: true,
       );
 
   Future<void> completeOnboarding(AppSettings settings) =>

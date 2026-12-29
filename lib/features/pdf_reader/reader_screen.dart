@@ -5,7 +5,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, SystemChrome, SystemUiMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -19,8 +20,10 @@ import '../../core/contracts/summary_provider.dart';
 import '../../core/contracts/word_meaning_provider.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/security/pdf_file_guard.dart';
+import '../../core/settings/accessibility_resolver.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
+import '../accessibility/preset_selector_sheet.dart';
 import '../dictionary/word_meaning_overlay.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../settings/settings_screen.dart';
@@ -91,6 +94,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Timer? _saveTimer;
   Timer? _inspectTimer;
   Timer? _hintDismissTimer;
+  Timer? _breakReminderTimer;
+  int _breakReminderMinutesScheduled = 0;
+  bool _showBreakBanner = false;
   int? _hintTimerPage;
 
   int _page = 1;
@@ -986,14 +992,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _paintPageHighlights(Canvas canvas, Rect pageRect, PdfPage page) {
+    final colorDistinction =
+        ref.read(settingsControllerProvider).colorDistinctionMode;
     final highlights = _highlightsByPage[page.pageNumber];
     if (highlights != null) {
       for (final highlight in highlights) {
+        final fillColor = Color(highlight.color);
         final paint = Paint()
-          ..color = Color(highlight.color)
-              .withValues(alpha: pdfHighlightPaintAlpha);
+          ..color = fillColor.withValues(alpha: pdfHighlightPaintAlpha);
+        final borderPaint = colorDistinction
+            ? (Paint()
+              ..color = Colors.black87
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6)
+            : null;
         for (final rect in highlight.rects) {
-          canvas.drawRect(denormalizePdfRect(pageRect, rect), paint);
+          final box = denormalizePdfRect(pageRect, rect);
+          canvas.drawRect(box, paint);
+          if (borderPaint != null) {
+            canvas.drawRect(box, borderPaint);
+          }
         }
       }
     }
@@ -1374,6 +1392,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _saveTimer?.cancel();
     _inspectTimer?.cancel();
     _hintDismissTimer?.cancel();
+    _breakReminderTimer?.cancel();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _rulerFraction.dispose();
     _speechSubscription?.cancel();
@@ -2144,14 +2163,109 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  void _syncBreakTimer(int minutes) {
+    if (_breakReminderMinutesScheduled == minutes) return;
+    _breakReminderTimer?.cancel();
+    _breakReminderMinutesScheduled = minutes;
+    if (minutes <= 0) {
+      if (_showBreakBanner && mounted) {
+        setState(() => _showBreakBanner = false);
+      }
+      return;
+    }
+    _breakReminderTimer = Timer(Duration(minutes: minutes), () {
+      if (!mounted) return;
+      setState(() => _showBreakBanner = true);
+    });
+  }
+
+  Future<void> _openPresetsFromReader() async {
+    if (!mounted) return;
+    final settings = ref.read(settingsControllerProvider);
+    final controller = ref.read(settingsControllerProvider.notifier);
+    await showPresetSelectorSheet(
+      context: context,
+      initialSettings: settings,
+      strings: context.strings,
+      canUndo: controller.canUndo,
+      onApply: (primaryId, combinedIds, previewSettings) async {
+        await controller.update(
+          previewSettings.copyWith(
+            profileId: primaryId,
+            combinedProfileIds: combinedIds,
+          ),
+          recordUndo: true,
+        );
+        if (previewSettings.focusMode && mounted && _chromeVisible) {
+          _setChromeVisible(false);
+        }
+      },
+      onUndo: controller.undoLastChange,
+      onReset: controller.resetReadingSettings,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
-    final settings = ref.watch(settingsControllerProvider);
+    final rawSettings = ref.watch(settingsControllerProvider);
+    final resolved = AccessibilityResolver.resolve(
+      rawSettings,
+      system: SystemAccessibilitySnapshot.maybeOf(context),
+    );
+    final settings = resolved.effectiveSettings;
+    _syncBreakTimer(settings.studyBreakMinutes);
     final palette = ReaderPalette.of(settings.themeId);
     final fa = settings.language == AppLanguage.fa;
+    final reduceMotion =
+        resolved.reduceMotion || MediaQuery.disableAnimationsOf(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
 
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_focusText != null) {
+            _clearFocusCard();
+          } else if (!_chromeVisible) {
+            _setChromeVisible(true);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.pageDown): () {
+          if (_page < _pageCount) _jumpToPage(_page + 1);
+        },
+        const SingleActivator(LogicalKeyboardKey.pageUp): () {
+          if (_page > 1) _jumpToPage(_page - 1);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+          final target = isRtl ? _page - 1 : _page + 1;
+          if (target >= 1 && target <= _pageCount) _jumpToPage(target);
+        },
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+          final target = isRtl ? _page + 1 : _page - 1;
+          if (target >= 1 && target <= _pageCount) _jumpToPage(target);
+        },
+        const SingleActivator(LogicalKeyboardKey.equal): () {
+          if (_reflow) {
+            ref.read(settingsControllerProvider.notifier).setReaderTypography(
+                  fontScale: (settings.fontScale + 0.12).clamp(0.65, 3.0),
+                );
+          } else {
+            unawaited(_stepPdfVisualZoom(0.2));
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.minus): () {
+          if (_reflow) {
+            ref.read(settingsControllerProvider.notifier).setReaderTypography(
+                  fontScale: (settings.fontScale - 0.12).clamp(0.65, 3.0),
+                );
+          } else {
+            unawaited(_stepPdfVisualZoom(-0.2));
+          }
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
       backgroundColor: palette.background,
       appBar: _chromeVisible
           ? AppBar(
@@ -2336,12 +2450,54 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           : null,
       body: Stack(
         children: [
-          Positioned.fill(child: _buildContent(settings, palette, strings)),
+          Positioned.fill(
+            child: _buildContent(settings, palette, strings, reduceMotion),
+          ),
+          if (_showBreakBanner)
+            Positioned(
+              top: 12,
+              left: 16,
+              right: 16,
+              child: SafeArea(
+                child: Material(
+                  color: palette.surface,
+                  elevation: 4,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: palette.accent, width: 1.5),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.spa_outlined, color: palette.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            strings['a11y_break_banner'],
+                            style: TextStyle(color: palette.text, fontSize: 14),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setState(() => _showBreakBanner = false);
+                          },
+                          child: Text(strings['ok']),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             top: 10,
             right: 12,
             child: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
+              duration: reduceMotion
                   ? Duration.zero
                   : const Duration(milliseconds: 180),
               child: !_chromeVisible
@@ -2364,7 +2520,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         ],
       ),
       bottomNavigationBar: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
+        duration: reduceMotion
             ? Duration.zero
             : const Duration(milliseconds: 180),
         switchInCurve: Curves.easeOutCubic,
@@ -2376,6 +2532,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               )
             : const SizedBox.shrink(key: ValueKey('no_bottom_bar')),
       ),
+    ),
+    ),
     );
   }
 
@@ -2383,6 +2541,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     AppSettings settings,
     ReaderPalette palette,
     AppStrings strings,
+    bool reduceMotion,
   ) {
     if (_loading) {
       return DastresaLoading(label: strings['reader_loading']);
@@ -2435,11 +2594,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           left: 12,
           right: 12,
           child: AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
+            duration: reduceMotion
                 ? Duration.zero
                 : const Duration(milliseconds: 180),
             child: (_chromeVisible &&
                     !_reflow &&
+                    !settings.suppressNonessentialInterruptions &&
                     _pageKinds.containsKey(_page) &&
                     !_dismissedHints.contains(_page))
                 ? KeyedSubtree(
@@ -2457,6 +2617,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 builder: (context, fraction, _) => ReadingRulerOverlay(
                   fraction: fraction,
                   heightFraction: settings.rulerHeightFraction,
+                  dimAmount: settings.rulerDimAmount,
+                  showStepControls:
+                      settings.minTargetDp >= 56 || settings.oneHandedControls,
                   onChanged: (value) => _rulerFraction.value = value,
                   color: palette.isDark ? Colors.black : Colors.black87,
                 ),
@@ -3121,6 +3284,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onFontScale: _onPdfFontScaleChanged,
       onLineHeight: _onPdfLineHeightChanged,
       onMargin: _onPdfMarginChanged,
+      onWidthFactor: (value) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setReaderTypography(readerWidthFactor: value),
+        );
+      },
       onFontFamily: _onPdfFontFamilyChanged,
       onTheme: _onPdfThemeChanged,
       onBrightness: (value) {
@@ -3137,6 +3307,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               .setPdfVisuals(contrast: value),
         );
       },
+      onPreserveOriginalImages: (value) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setPreserveOriginalImagesInPdf(value),
+        );
+      },
+      onOpenPresets: () => unawaited(_openPresetsFromReader()),
       onRulerHeight: (value) {
         unawaited(
           ref
@@ -3448,12 +3626,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ref.read(settingsControllerProvider.notifier).setTheme(theme),
         );
       },
+      setWidthFactor: (factor) {
+        unawaited(
+          ref
+              .read(settingsControllerProvider.notifier)
+              .setReaderTypography(readerWidthFactor: factor),
+        );
+      },
       setSpeechRate: (rate) {
         unawaited(
           ref.read(settingsControllerProvider.notifier).setSpeechRate(rate),
         );
         unawaited(ref.read(speechEngineProvider).setRate(rate));
       },
+      openPresets: () => unawaited(_openPresetsFromReader()),
       resetSettings: () {
         unawaited(
           ref.read(settingsControllerProvider.notifier).resetReadingSettings(),
@@ -3620,6 +3806,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         (settings.pdfContrast - 1.0).abs() > 0.01 ||
         settings.showReadingRuler;
 
+    final targetSize = Size(settings.minTargetDp, settings.minTargetDp);
+    final controlGap = settings.minTargetDp >= 56 ? 8.0 : 4.0;
     return SafeArea(
       top: false,
       child: Container(
@@ -3640,6 +3828,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 Row(
                   children: [
                     IconButton.filledTonal(
+                      style: IconButton.styleFrom(minimumSize: targetSize),
                       onPressed: _page > 1
                           ? () => _jumpToPage(_page - 1)
                           : null,
@@ -3665,6 +3854,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                     const SizedBox(width: 8),
                     IconButton.filledTonal(
+                      style: IconButton.styleFrom(minimumSize: targetSize),
                       onPressed: _page < _pageCount
                           ? () => _jumpToPage(_page + 1)
                           : null,
@@ -3673,7 +3863,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                SizedBox(height: math.max(8.0, controlGap)),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(

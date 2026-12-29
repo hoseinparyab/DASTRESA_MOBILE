@@ -193,14 +193,16 @@ class HighlightColorChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fa = strings['close'] == 'بستن';
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: 10,
+      runSpacing: 10,
       children: [
         for (final preset in pdfHighlightColorPresets)
           _ColorSwatch(
             color: preset.color,
-            label: strings[preset.labelKey],
+            label: '${strings[preset.labelKey]} (${preset.role(fa)})',
+            shortRole: preset.role(fa),
             selected: preset.color.toARGB32() == selected.toARGB32(),
             onTap: () => onSelected(preset.color),
           ),
@@ -220,12 +222,14 @@ class _ColorSwatch extends StatelessWidget {
   const _ColorSwatch({
     required this.color,
     required this.label,
+    required this.shortRole,
     required this.selected,
     required this.onTap,
   });
 
   final Color color;
   final String label;
+  final String shortRole;
   final bool selected;
   final VoidCallback onTap;
 
@@ -234,8 +238,8 @@ class _ColorSwatch extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final checkColor =
         ThemeData.estimateBrightnessForColor(color) == Brightness.dark
-            ? Colors.white
-            : Colors.black87;
+        ? Colors.white
+        : Colors.black87;
     return Tooltip(
       message: label,
       child: Semantics(
@@ -244,21 +248,40 @@ class _ColorSwatch extends StatelessWidget {
         label: label,
         child: Material(
           color: color,
-          shape: CircleBorder(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
             side: BorderSide(
               color: selected ? scheme.onSurface : scheme.outlineVariant,
-              width: selected ? 3 : 1,
+              width: selected ? 3 : 1.2,
             ),
           ),
           child: InkWell(
-            customBorder: const CircleBorder(),
+            borderRadius: BorderRadius.circular(14),
             onTap: onTap,
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: selected
-                  ? Icon(Icons.check_rounded, size: 24, color: checkColor)
-                  : null,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (selected) ...[
+                      Icon(Icons.check_rounded, size: 18, color: checkColor),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      shortRole,
+                      style: TextStyle(
+                        fontFamily: 'Vazirmatn',
+                        fontSize: 13,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w600,
+                        color: checkColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -313,9 +336,9 @@ class _CustomColorSwatch extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               child: const SizedBox(
-                width: 44,
-                height: 44,
-                child: Icon(Icons.colorize_rounded, size: 22, color: Colors.white),
+                width: 48,
+                height: 48,
+                child: Icon(Icons.colorize_rounded, size: 24, color: Colors.white),
               ),
             ),
           ),
@@ -332,10 +355,8 @@ Future<Color?> showCustomPdfHighlightColorDialog({
 }) {
   return showDialog<Color>(
     context: context,
-    builder: (_) => _CustomColorDialog(
-      initialColor: initialColor,
-      strings: strings,
-    ),
+    builder: (_) =>
+        _CustomColorDialog(initialColor: initialColor, strings: strings),
   );
 }
 
@@ -368,7 +389,9 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
             decoration: BoxDecoration(
               color: preview,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+              border: Border.all(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -528,7 +551,10 @@ class PdfOcrSelectionBar extends StatelessWidget {
                         IconButton(
                           tooltip: strings['word_meaning_action'],
                           onPressed: onLookupMeaning,
-                          icon: const Icon(Icons.auto_awesome_rounded, size: 20),
+                          icon: const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 20,
+                          ),
                         ),
                       IconButton(
                         tooltip: strings['cancel'],

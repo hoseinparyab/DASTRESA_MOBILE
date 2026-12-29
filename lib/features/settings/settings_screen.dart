@@ -15,6 +15,7 @@ import '../../core/platform/screen_security_service.dart';
 import '../../core/settings/secure_config_store.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../about/about_screen.dart';
+import '../accessibility/preset_selector_sheet.dart';
 import 'pin_field.dart';
 
 /// Verifies the optional caregiver PIN before opening or switching to Settings.
@@ -341,10 +342,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       await ref
           .read(secureConfigStoreProvider)
-          .saveSummaryConfig(
-            baseUrl: summaryUrl,
-            apiKey: apiKey,
-          );
+          .saveSummaryConfig(baseUrl: summaryUrl, apiKey: apiKey);
       _showMessage(strings['saved']);
     } finally {
       if (mounted) setState(() => _savingSummary = false);
@@ -483,18 +481,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             spacing: 10,
             runSpacing: 10,
             children: [
-              for (final profile in AccessibilityProfile.all)
-                ChoiceChip(
-                  label: Text(profile.label(fa)),
-                  selected: settings.profileId == profile.id,
-                  onSelected: (_) => controller.applyProfile(profile.id),
-                ),
+                for (final profile in AccessibilityProfile.coreProfiles)
+                  ChoiceChip(
+                    label: Text(profile.label(fa)),
+                    selected:
+                        settings.profileId == profile.id ||
+                        settings.combinedProfileIds.contains(profile.id),
+                    onSelected: (_) => controller.applyProfile(profile.id),
+                  ),
+              ChoiceChip(
+                label: Text(AccessibilityProfile.custom.label(fa)),
+                selected: settings.profileId == 'custom',
+                onSelected: (_) => controller.applyProfile('custom'),
+              ),
             ],
           ),
           const SizedBox(height: 12),
           Text(
             AccessibilityProfile.byId(settings.profileId).description(fa),
             style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => showPresetSelectorSheet(
+                  context: context,
+                  initialSettings: settings,
+                  strings: strings,
+                  canUndo: controller.canUndo,
+                  onApply: (primaryId, combinedIds, previewSettings) async {
+                    await controller.update(
+                      previewSettings.copyWith(
+                        profileId: primaryId,
+                        combinedProfileIds: combinedIds,
+                      ),
+                      recordUndo: true,
+                    );
+                    _showMessage(strings['saved']);
+                  },
+                  onUndo: controller.undoLastChange,
+                  onReset: controller.resetReadingSettings,
+                ),
+                icon: const Icon(Icons.tune_rounded),
+                label: Text(strings['a11y_selector_title']),
+              ),
+              if (controller.canUndo)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final undone = await controller.undoLastChange();
+                    if (undone) _showMessage(strings['saved']);
+                  },
+                  icon: const Icon(Icons.undo_rounded),
+                  label: Text(strings['a11y_undo']),
+                ),
+            ],
           ),
         ],
       ),
@@ -559,6 +602,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onChanged: (value) =>
                 controller.setReaderTypography(readerMargin: value),
           ),
+          _SliderTile(
+            label: strings['a11y_width_factor'],
+            value: settings.readerWidthFactor,
+            min: 0.55,
+            max: 1.0,
+            divisions: 9,
+            valueLabel: '${(settings.readerWidthFactor * 100).round()}%',
+            onChanged: (value) =>
+                controller.setReaderTypography(readerWidthFactor: value),
+          ),
         ],
       ),
       (_) => _Section(
@@ -570,6 +623,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: settings.showReadingRuler,
             onChanged: (_) => controller.toggleRuler(),
           ),
+          if (settings.showReadingRuler) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: SegmentedButton<int>(
+                segments: [
+                  ButtonSegment<int>(
+                    value: 1,
+                    label: Text('${strings['a11y_ruler_lines']}: 1'),
+                  ),
+                  ButtonSegment<int>(
+                    value: 3,
+                    label: Text('${strings['a11y_ruler_lines']}: 3'),
+                  ),
+                ],
+                selected: {settings.rulerLines},
+                onSelectionChanged: (sel) =>
+                    controller.setRulerConfig(lines: sel.first),
+              ),
+            ),
+            _SliderTile(
+              label: strings['a11y_ruler_dim'],
+              value: settings.rulerDimAmount,
+              min: 0.15,
+              max: 0.65,
+              divisions: 10,
+              valueLabel: '${(settings.rulerDimAmount * 100).round()}%',
+              onChanged: (value) => controller.setRulerConfig(dimAmount: value),
+            ),
+          ],
           _SwitchTile(
             title: strings['settings_invert_pdf'],
             value: settings.invertPdf,
@@ -580,6 +662,59 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             value: settings.highContrastPdf,
             onChanged: (_) => controller.toggleHighContrastPdf(),
           ),
+          _SwitchTile(
+            title: strings['a11y_preserve_images'],
+            value: settings.preserveOriginalImagesInPdf,
+            onChanged: controller.setPreserveOriginalImagesInPdf,
+          ),
+          _SwitchTile(
+            title: strings['a11y_color_distinction'],
+            value: settings.colorDistinctionMode,
+            onChanged: controller.setColorDistinctionMode,
+          ),
+          _SwitchTile(
+            title: strings['a11y_focus_mode'],
+            value: settings.focusMode,
+            onChanged: controller.setFocusMode,
+          ),
+          _SwitchTile(
+            title: strings['a11y_reduce_motion'],
+            value: settings.reduceMotion,
+            onChanged: controller.setReduceMotion,
+          ),
+          _SwitchTile(
+            title: strings['a11y_one_handed'],
+            value: settings.oneHandedControls,
+            onChanged: controller.setOneHandedControls,
+          ),
+          const SizedBox(height: 8),
+          Text(strings['a11y_break_timer'], style: theme.textTheme.bodyLarge),
+          const SizedBox(height: 8),
+          SegmentedButton<int>(
+            segments: [
+              ButtonSegment<int>(
+                value: 0,
+                label: Text(strings['a11y_break_off']),
+              ),
+              ButtonSegment<int>(
+                value: 15,
+                label: Text(strings['a11y_break_15']),
+              ),
+              ButtonSegment<int>(
+                value: 25,
+                label: Text(strings['a11y_break_25']),
+              ),
+            ],
+            selected: {
+              settings.studyBreakMinutes == 15 ||
+                      settings.studyBreakMinutes == 25
+                  ? settings.studyBreakMinutes
+                  : 0,
+            },
+            onSelectionChanged: (sel) =>
+                controller.setStudyBreakMinutes(sel.first),
+          ),
+          const SizedBox(height: 8),
           _SwitchTile(
             title: strings['settings_auto_advance'],
             value: settings.autoAdvancePages,
@@ -619,7 +754,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             autocorrect: false,
             enableIMEPersonalizedLearning: false,
             textDirection: TextDirection.ltr,
-            decoration: InputDecoration(labelText: strings['settings_username']),
+            decoration: InputDecoration(
+              labelText: strings['settings_username'],
+            ),
           ),
           const SizedBox(height: 14),
           TextField(
@@ -632,8 +769,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             decoration: InputDecoration(
               labelText: strings['settings_password'],
               suffixIcon: IconButton(
-                onPressed: () =>
-                    setState(() => _showPassword = !_showPassword),
+                onPressed: () => setState(() => _showPassword = !_showPassword),
                 tooltip: _showPassword
                     ? strings['settings_hide_password']
                     : strings['settings_show_password'],
@@ -671,7 +807,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (constraints.maxWidth < 420) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [saveButton, const SizedBox(height: 12), testButton],
+                  children: [
+                    saveButton,
+                    const SizedBox(height: 12),
+                    testButton,
+                  ],
                 );
               }
               return Row(
@@ -878,7 +1018,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: strings['settings_about'],
         icon: Icons.info_outline_rounded,
         children: [
-          Text(strings['settings_about_body'], style: theme.textTheme.bodyMedium),
+          Text(
+            strings['settings_about_body'],
+            style: theme.textTheme.bodyMedium,
+          ),
           const SizedBox(height: 12),
           Text(
             '${strings['settings_version']}: ${AppConfig.appVersion}',
@@ -945,7 +1088,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
                 itemCount: sectionBuilders.length,
-                itemBuilder: (context, index) => sectionBuilders[index](context),
+                itemBuilder: (context, index) =>
+                    sectionBuilders[index](context),
               ),
             ),
     );
@@ -955,10 +1099,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     switch (id) {
       case ReaderThemeId.light:
         return strings['settings_theme_light'];
+      case ReaderThemeId.paper:
+        return strings['a11y_theme_paper'];
       case ReaderThemeId.sepia:
         return strings['settings_theme_sepia'];
+      case ReaderThemeId.cool:
+        return strings['a11y_theme_cool'];
+      case ReaderThemeId.warmGray:
+        return strings['a11y_theme_warm_gray'];
       case ReaderThemeId.dark:
         return strings['settings_theme_dark'];
+      case ReaderThemeId.amberDark:
+        return strings['a11y_theme_amber_dark'];
+      case ReaderThemeId.pureHigh:
+        return strings['a11y_theme_pure_high'];
       case ReaderThemeId.highContrast:
         return strings['settings_theme_highcontrast'];
     }

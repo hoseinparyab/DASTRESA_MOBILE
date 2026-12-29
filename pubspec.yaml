@@ -47,6 +47,7 @@ flutter:
 
   assets:
     - assets/images/logo.png
+    - assets/presets/accessibility_presets.json
     - assets/tessdata_config.json
     - assets/tessdata/fas.traineddata
 

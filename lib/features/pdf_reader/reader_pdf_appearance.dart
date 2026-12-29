@@ -4,13 +4,27 @@ import '../../core/models/app_settings.dart';
 /// Theme currently reflected by the fixed-layout PDF page in the original view.
 ///
 /// The original PDF defaults to its normal (light) appearance unless the user
-/// explicitly asked for an inverted/high-contrast PDF or selected the sepia
-/// paper theme. This keeps legacy settings (dark reader chrome with untouched
-/// white PDF pages) rendering exactly as before.
+/// explicitly asked for an inverted/high-contrast PDF or selected a paper-tint
+/// reading theme (`sepia`, `cool`, `warmGray`). This keeps legacy settings (dark
+/// reader chrome with untouched white PDF pages) rendering exactly as before.
 ReaderThemeId effectivePdfTheme(AppSettings settings) {
-  if (settings.highContrastPdf) return ReaderThemeId.highContrast;
-  if (settings.invertPdf) return ReaderThemeId.dark;
+  if (settings.highContrastPdf) {
+    return settings.themeId == ReaderThemeId.pureHigh
+        ? ReaderThemeId.pureHigh
+        : ReaderThemeId.highContrast;
+  }
+  if (settings.invertPdf) {
+    if (settings.themeId == ReaderThemeId.amberDark) {
+      return ReaderThemeId.amberDark;
+    }
+    if (settings.themeId == ReaderThemeId.pureHigh) {
+      return ReaderThemeId.pureHigh;
+    }
+    return ReaderThemeId.dark;
+  }
   if (settings.themeId == ReaderThemeId.sepia) return ReaderThemeId.sepia;
+  if (settings.themeId == ReaderThemeId.cool) return ReaderThemeId.cool;
+  if (settings.themeId == ReaderThemeId.warmGray) return ReaderThemeId.warmGray;
   return ReaderThemeId.light;
 }
 
@@ -18,15 +32,37 @@ ReaderThemeId effectivePdfTheme(AppSettings settings) {
 /// (the first entry is applied first; later entries wrap earlier ones).
 ///
 /// Legacy invert + contrast combinations stay chained as before
-/// (`invert(highContrast(page))`).
+/// (`invert(highContrast(page))`). When [AppSettings.preserveOriginalImagesInPdf]
+/// is true, full-page tint/invert matrices are omitted to preserve original
+/// colors inside figures and charts.
 List<List<double>> pdfPageColorMatrices(AppSettings settings) {
+  if (settings.preserveOriginalImagesInPdf) {
+    return const [];
+  }
   final matrices = <List<double>>[];
   if (settings.highContrastPdf) matrices.add(highContrastColorMatrix);
   if (settings.invertPdf) {
-    matrices.add(invertColorMatrix);
-  } else if (!settings.highContrastPdf &&
-      settings.themeId == ReaderThemeId.sepia) {
-    matrices.add(sepiaColorMatrix);
+    matrices.add(
+      settings.themeId == ReaderThemeId.amberDark
+          ? amberDarkColorMatrix
+          : invertColorMatrix,
+    );
+  } else if (!settings.highContrastPdf) {
+    switch (settings.themeId) {
+      case ReaderThemeId.sepia:
+        matrices.add(sepiaColorMatrix);
+      case ReaderThemeId.cool:
+        matrices.add(coolPaperColorMatrix);
+      case ReaderThemeId.warmGray:
+        matrices.add(warmGrayColorMatrix);
+      case ReaderThemeId.light:
+      case ReaderThemeId.paper:
+      case ReaderThemeId.dark:
+      case ReaderThemeId.amberDark:
+      case ReaderThemeId.pureHigh:
+      case ReaderThemeId.highContrast:
+        break;
+    }
   }
   final hasBrightness = settings.pdfBrightness.abs() > 0.01;
   final hasContrast = (settings.pdfContrast - 1.0).abs() > 0.01;

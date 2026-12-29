@@ -12,6 +12,7 @@ import '../../core/contracts/saved_quote_repository.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
+import '../accessibility/preset_selector_sheet.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../magnifier/magnifier_screen.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
@@ -114,60 +115,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showProfilePicker() async {
     final strings = context.strings;
     final settings = ref.read(settingsControllerProvider);
+    final controller = ref.read(settingsControllerProvider.notifier);
     final fa = settings.language == AppLanguage.fa;
-    final theme = Theme.of(context);
 
-    await showModalBottomSheet<void>(
+    await showPresetSelectorSheet(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(strings['home_profiles'], style: theme.textTheme.titleLarge),
-              const SizedBox(height: 12),
-              for (final profile in AccessibilityProfile.all)
-                ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  selected: settings.profileId == profile.id,
-                  leading: Icon(
-                    profile.id == 'lowVision'
-                        ? Icons.visibility_rounded
-                        : profile.id == 'elderly'
-                        ? Icons.elderly_rounded
-                        : profile.id == 'focus'
-                        ? Icons.menu_book_rounded
-                        : Icons.tune_rounded,
-                  ),
-                  title: Text(profile.label(fa)),
-                  subtitle: Text(profile.description(fa)),
-                  trailing: settings.profileId == profile.id
-                      ? Icon(
-                          Icons.check_circle_rounded,
-                          color: theme.colorScheme.primary,
-                        )
-                      : null,
-                  onTap: () async {
-                    Navigator.pop(sheetContext);
-                    await ref
-                        .read(settingsControllerProvider.notifier)
-                        .applyProfile(profile.id);
-                    if (mounted) {
-                      _showMessage(
-                        '${strings['home_profile_changed']} ${profile.label(fa)}',
-                      );
-                    }
-                  },
-                ),
-            ],
+      initialSettings: settings,
+      strings: strings,
+      canUndo: controller.canUndo,
+      onApply: (primaryId, combinedIds, previewSettings) async {
+        await controller.update(
+          previewSettings.copyWith(
+            profileId: primaryId,
+            combinedProfileIds: combinedIds,
           ),
-        ),
-      ),
+          recordUndo: true,
+        );
+        if (mounted) {
+          final label = AccessibilityProfile.byId(primaryId).label(fa);
+          _showMessage('${strings['home_profile_changed']} $label');
+        }
+      },
+      onUndo: controller.undoLastChange,
+      onReset: controller.resetReadingSettings,
     );
   }
 
@@ -258,8 +228,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final previewHighlights = highlights.length > 2
         ? highlights.sublist(0, 2)
         : highlights;
-    final profileLabel = AccessibilityProfile.byId(settings.profileId)
-        .label(fa);
+    final baseProfile = AccessibilityProfile.byId(settings.profileId);
+    final profileLabel = settings.combinedProfileIds.isEmpty
+        ? baseProfile.label(fa)
+        : '${baseProfile.label(fa)} +${fa ? toPersianDigits('${settings.combinedProfileIds.length}') : settings.combinedProfileIds.length}';
 
     return Scaffold(
       body: SafeArea(

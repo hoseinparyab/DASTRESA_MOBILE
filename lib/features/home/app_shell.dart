@@ -47,15 +47,13 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _openMagnifier() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const MagnifierScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const MagnifierScreen()));
   }
 
   void _openAbout() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const AboutScreen()));
   }
 
   Widget _buildBody({
@@ -273,12 +271,14 @@ class _AppShellState extends ConsumerState<AppShell> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final profile in AccessibilityProfile.all)
-                ChoiceChip(
-                  label: Text(profile.label(fa)),
-                  selected: settings.profileId == profile.id,
-                  onSelected: (_) => controller.applyProfile(profile.id),
-                ),
+                for (final profile in AccessibilityProfile.coreProfiles)
+                  ChoiceChip(
+                    label: Text(profile.label(fa)),
+                    selected:
+                        settings.profileId == profile.id ||
+                        settings.combinedProfileIds.contains(profile.id),
+                    onSelected: (_) => controller.applyProfile(profile.id),
+                  ),
             ],
           ),
         ),
@@ -312,10 +312,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     ref.watch(settingsControllerProvider.select((s) => s.language));
     final theme = Theme.of(context);
     final drawer = Consumer(
-      builder: (context, ref, _) => _buildDrawer(
-        strings,
-        ref.watch(settingsControllerProvider),
-      ),
+      builder: (context, ref, _) =>
+          _buildDrawer(strings, ref.watch(settingsControllerProvider)),
     );
 
     return LayoutBuilder(
@@ -450,10 +448,7 @@ class _SidebarDestinationTile extends StatelessWidget {
 /// Preserves lazy tab state via [IndexedStack] while adding a brief 180ms
 /// Material 3 crossfade unless Reduce Motion is enabled.
 class _FadeIndexedStack extends StatefulWidget {
-  const _FadeIndexedStack({
-    required this.index,
-    required this.children,
-  });
+  const _FadeIndexedStack({required this.index, required this.children});
 
   final int index;
   final List<Widget> children;
@@ -496,10 +491,7 @@ class _FadeIndexedStackState extends State<_FadeIndexedStack>
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: _opacity,
-      child: IndexedStack(
-        index: widget.index,
-        children: widget.children,
-      ),
+      child: IndexedStack(index: widget.index, children: widget.children),
     );
   }
 }

@@ -27,7 +27,9 @@ class AdaptiveSettingsActions {
   const AdaptiveSettingsActions({
     this.updateTypography,
     this.setTheme,
+    this.setWidthFactor,
     this.setSpeechRate,
+    this.openPresets,
     this.resetSettings,
   });
 
@@ -39,7 +41,9 @@ class AdaptiveSettingsActions {
     String? fontFamily,
   })? updateTypography;
   final ValueChanged<ReaderThemeId>? setTheme;
+  final ValueChanged<double>? setWidthFactor;
   final ValueChanged<double>? setSpeechRate;
+  final VoidCallback? openPresets;
   final VoidCallback? resetSettings;
 }
 
@@ -562,7 +566,11 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       80.0,
       size.width - math.max(margin, verticalPadding) * 2,
     );
-    final width = math.min(available, maxWidth);
+    final scaledMaxWidth = math.max(
+      180.0,
+      maxWidth * settings.readerWidthFactor.clamp(0.55, 1.0),
+    );
+    final width = math.min(available, scaledMaxWidth);
     final height = math.max(80.0, size.height - verticalPadding * 2);
     return AdaptiveLayout(
       fontSize: MediaQuery.textScalerOf(context)
@@ -960,9 +968,11 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
       onFontScale: (value) => _applyTypography(fontScale: value),
       onLineHeight: (value) => _applyTypography(lineHeight: value),
       onMargin: (value) => _applyTypography(readerMargin: value),
+      onWidthFactor: widget.actions.setWidthFactor,
       onFontFamily: (value) => _applyTypography(fontFamily: value),
       onTheme: (value) => widget.actions.setTheme?.call(value),
       onSpeechRate: widget.actions.setSpeechRate,
+      onOpenPresets: widget.actions.openPresets,
       onResetSettings: widget.actions.resetSettings,
     );
   }
@@ -1928,6 +1938,8 @@ class _AdaptiveReflowPageView extends StatelessWidget {
       if (match == null) {
         spans.add(TextSpan(text: piece));
       } else {
+        final colorDistinction =
+            settings.colorDistinctionMode && !match.isActiveWord;
         spans.add(TextSpan(
           text: piece,
           style: baseStyle.copyWith(
@@ -1936,6 +1948,12 @@ class _AdaptiveReflowPageView extends StatelessWidget {
               palette.background,
             ),
             color: palette.text,
+            decoration:
+                colorDistinction ? TextDecoration.underline : null,
+            decorationStyle:
+                colorDistinction ? TextDecorationStyle.dashed : null,
+            decorationThickness: colorDistinction ? 2.0 : null,
+            decorationColor: colorDistinction ? palette.text : null,
           ),
         ));
       }

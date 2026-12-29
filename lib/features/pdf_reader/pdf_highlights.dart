@@ -243,23 +243,70 @@ class PdfHighlightStore {
 // -----------------------------------------------------------------------------
 
 class PdfHighlightColorPreset {
-  const PdfHighlightColorPreset(this.color, this.labelKey);
+  const PdfHighlightColorPreset(
+    this.color,
+    this.labelKey, {
+    required this.roleFa,
+    required this.roleEn,
+  });
 
   final Color color;
   final String labelKey;
+  final String roleFa;
+  final String roleEn;
+
+  String role(bool fa) => fa ? roleFa : roleEn;
 }
 
 const pdfHighlightDefaultColor = Color(0xFFFFD54F);
 const pdfHighlightPaintAlpha = 0.42;
 
 const pdfHighlightColorPresets = <PdfHighlightColorPreset>[
-  PdfHighlightColorPreset(Color(0xFFFFD54F), 'pdf_color_yellow'),
-  PdfHighlightColorPreset(Color(0xFF81C784), 'pdf_color_green'),
-  PdfHighlightColorPreset(Color(0xFF64B5F6), 'pdf_color_blue'),
-  PdfHighlightColorPreset(Color(0xFFF48FB1), 'pdf_color_pink'),
-  PdfHighlightColorPreset(Color(0xFFFFB74D), 'pdf_color_orange'),
-  PdfHighlightColorPreset(Color(0xFFB39DDB), 'pdf_color_purple'),
+  PdfHighlightColorPreset(
+    Color(0xFFFFD54F),
+    'pdf_color_yellow',
+    roleFa: 'مهم',
+    roleEn: 'Important',
+  ),
+  PdfHighlightColorPreset(
+    Color(0xFF81C784),
+    'pdf_color_green',
+    roleFa: 'نکته کلیدی',
+    roleEn: 'Key point',
+  ),
+  PdfHighlightColorPreset(
+    Color(0xFF64B5F6),
+    'pdf_color_blue',
+    roleFa: 'مرور بعدی',
+    roleEn: 'Review',
+  ),
+  PdfHighlightColorPreset(
+    Color(0xFFF48FB1),
+    'pdf_color_pink',
+    roleFa: 'پرسش',
+    roleEn: 'Question',
+  ),
+  PdfHighlightColorPreset(
+    Color(0xFFFFB74D),
+    'pdf_color_orange',
+    roleFa: 'مثال',
+    roleEn: 'Example',
+  ),
+  PdfHighlightColorPreset(
+    Color(0xFFB39DDB),
+    'pdf_color_purple',
+    roleFa: 'تعریف',
+    roleEn: 'Definition',
+  ),
 ];
+
+PdfHighlightColorPreset? findHighlightPreset(Color color) {
+  final argb = color.toARGB32();
+  for (final preset in pdfHighlightColorPresets) {
+    if (preset.color.toARGB32() == argb) return preset;
+  }
+  return null;
+}
 
 // -----------------------------------------------------------------------------
 // Geometry (normalized, top-left origin)

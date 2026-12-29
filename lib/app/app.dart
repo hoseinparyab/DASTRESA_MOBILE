@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/settings/accessibility_resolver.dart';
 import '../features/home/app_shell.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import 'providers.dart';
@@ -15,28 +16,29 @@ class DastresaApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final localeCode = ref.watch(
-      settingsControllerProvider.select((s) => s.localeCode),
+    final settings = ref.watch(settingsControllerProvider);
+    final resolved = AccessibilityResolver.resolve(
+      settings,
+      system: SystemAccessibilitySnapshot.maybeOf(context),
     );
-    final themeId = ref.watch(
-      settingsControllerProvider.select((s) => s.themeId),
-    );
-    final onboardingComplete = ref.watch(
-      settingsControllerProvider.select((s) => s.onboardingComplete),
-    );
+    final effective = resolved.effectiveSettings;
 
     return MaterialApp(
       title: 'Dastresa',
       debugShowCheckedModeBanner: false,
-      locale: Locale(localeCode),
+      locale: Locale(effective.localeCode),
       supportedLocales: const [Locale('fa'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: buildAppTheme(themeId),
-      home: onboardingComplete
+      theme: buildAppTheme(
+        effective.themeId,
+        minTargetDp: resolved.minTargetDp,
+        reduceMotion: resolved.reduceMotion,
+      ),
+      home: effective.onboardingComplete
           ? const AppShell()
           : const OnboardingScreen(),
     );

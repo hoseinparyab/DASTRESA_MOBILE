@@ -44,16 +44,14 @@ const Map<String, String> _faStrings = {
   'of': 'از',
   'settings': 'تنظیمات',
   'onboarding_welcome_title': 'به دسترسا خوش آمدید',
-  'onboarding_welcome_body':
-      'دسترسا یک فضای ساده و آرام برای خواندن PDF، دیدن ذره‌بین و شنیدن متن فارسی است. همه‌چیز روی دستگاه شما می‌ماند.',
+  'onboarding_welcome_body': 'دسترسا یک فضای ساده و آرام برای خواندن PDF، دیدن ذره‌بین و شنیدن متن فارسی است. همه‌چیز روی دستگاه شما می‌ماند.',
   'onboarding_language_title': 'زبان برنامه',
-  'onboarding_language_body': 'زبان منوها و متن‌ها را انتخاب کنید. می‌توانید بعداً تغییر دهید.',
+  'onboarding_language_body':
+      'زبان منوها و متن‌ها را انتخاب کنید. می‌توانید بعداً تغییر دهید.',
   'onboarding_profile_title': 'نمایه خواندن',
-  'onboarding_profile_body':
-      'یک نمایه انتخاب کنید؛ اندازه متن، کنتراست و ابزارهای مطالعه خودکار تنظیم می‌شوند.',
+  'onboarding_profile_body': 'یک نمایه انتخاب کنید؛ اندازه متن، کنتراست و ابزارهای مطالعه خودکار تنظیم می‌شوند.',
   'onboarding_lock_title': 'قفل تنظیمات',
-  'onboarding_lock_body':
-      'برای جلوگیری از تغییر ناخواسته تنظیمات، یک رمز چهاررقمی بگذارید. این مرحله اختیاری است.',
+  'onboarding_lock_body': 'برای جلوگیری از تغییر ناخواسته تنظیمات، یک رمز چهاررقمی بگذارید. این مرحله اختیاری است.',
   'onboarding_set_pin': 'تعیین رمز چهاررقمی',
   'onboarding_skip_pin': 'بدون رمز ادامه می‌دهم',
   'onboarding_ready': 'آماده است',
@@ -65,8 +63,7 @@ const Map<String, String> _faStrings = {
   'home_profile_prefix': 'نمایه:',
   'home_my_highlights': 'گزیده‌های من',
   'home_all_highlights': 'همه گزیده‌ها',
-  'home_no_highlights':
-      'هنوز گزیده‌ای ذخیره نکرده‌اید. در هر PDF متن را انتخاب کنید یا هایلایت بزنید تا این‌جا نمایش داده شود.',
+  'home_no_highlights': 'هنوز گزیده‌ای ذخیره نکرده‌اید. در هر PDF متن را انتخاب کنید یا هایلایت بزنید تا این‌جا نمایش داده شود.',
   'home_magnifier': 'ذره‌بین متن',
   'home_magnifier_hint': 'بزرگ‌نمایی برچسب‌ها، داروها و نوشته‌های ریز',
   'home_settings': 'تنظیمات و قفل',
@@ -76,7 +73,8 @@ const Map<String, String> _faStrings = {
   'home_add_contact': 'افزودن مخاطب',
   'home_no_contacts': 'برای تماس با یک لمس، شماره اعضای خانواده را اضافه کنید.',
   'home_recent': 'اسناد اخیر',
-  'home_no_recent': 'با زدن دکمه زیر، اولین فایل PDF خود را باز کنید تا این‌جا بماند.',
+  'home_no_recent':
+      'با زدن دکمه زیر، اولین فایل PDF خود را باز کنید تا این‌جا بماند.',
   'home_open_first_pdf': 'باز کردن اولین PDF',
   'home_search_hint': 'جست‌وجو در اسناد اخیر…',
   'home_search_clear': 'پاک کردن جست‌وجو',
@@ -124,9 +122,9 @@ const Map<String, String> _faStrings = {
   'reader_tts_resume': 'ادامه صدا',
   'reader_tts_preparing': 'در حال ساخت صدا…',
   'reader_tts_chunk': 'بخش',
-  'reader_tts_fallback': 'صدای طبیعی در دسترس نیست؛ از صدای دستگاه استفاده می‌شود.',
-  'reader_tts_unconfigured':
-      'برای صدای طبیعی، نشانی و مشخصات سرور را در تنظیمات وارد کنید. فعلاً صدای دستگاه استفاده می‌شود.',
+  'reader_tts_fallback':
+      'صدای طبیعی در دسترس نیست؛ از صدای دستگاه استفاده می‌شود.',
+  'reader_tts_unconfigured': 'برای صدای طبیعی، نشانی و مشخصات سرور را در تنظیمات وارد کنید. فعلاً صدای دستگاه استفاده می‌شود.',
   'reader_summary': 'خلاصه این صفحه',
   'reader_summary_document': 'خلاصه از این صفحه تا پایان',
   'reader_menu': 'ابزارهای مطالعه',
@@ -142,8 +140,7 @@ const Map<String, String> _faStrings = {
   'pdf_contrast': 'کنتراست صفحه',
   'pdf_focus_card_action': 'بزرگ‌نمای متن',
   'pdf_focus_card_title': 'بزرگ‌نمای متن انتخاب‌شده',
-  'pdf_focus_card_hint':
-      'چیدمان اصلی PDF حفظ شده و متن انتخاب‌شده فقط برای خواندن راحت‌تر درشت‌تر نمایش داده می‌شود.',
+  'pdf_focus_card_hint': 'چیدمان اصلی PDF حفظ شده و متن انتخاب‌شده فقط برای خواندن راحت‌تر درشت‌تر نمایش داده می‌شود.',
   'pdf_focus_read': 'خواندن این بخش',
   'pdf_tts_speed': 'سرعت خواندن',
   'pdf_tts_prev_part': 'بخش قبل',
@@ -167,13 +164,11 @@ const Map<String, String> _faStrings = {
   'adaptive_theme_dark': 'تیره',
   'adaptive_theme_high_contrast': 'کنتراست بالا',
   'pdf_settings_subtitle': 'PDF اصلی • چیدمان ثابت',
-  'pdf_settings_fixed_note':
-      'در PDF اصلی متن بازچینش نمی‌شود؛ اندازهٔ قلم با بزرگ‌نمایی صفحه اعمال می‌شود و فاصلهٔ خطوط و قلم فقط در «متن تطبیقی» تغییر می‌کند.',
+  'pdf_settings_fixed_note': 'در PDF اصلی متن بازچینش نمی‌شود؛ اندازهٔ قلم با بزرگ‌نمایی صفحه اعمال می‌شود و فاصلهٔ خطوط و قلم فقط در «متن تطبیقی» تغییر می‌کند.',
   'pdf_settings_mode_label': 'نحوهٔ اعمال تغییر قلم روی PDF',
   'pdf_settings_mode_reflow': 'بازچینی خودکار (بدون برش حاشیه)',
   'pdf_settings_mode_zoom': 'بزرگ‌نمایی روی صفحهٔ ثابت',
-  'pdf_settings_reflow_note':
-      'تغییر اندازهٔ قلم، فاصلهٔ خطوط یا نوع قلم به‌صورت خودکار محتوای صفحه را بازچینی می‌کند؛ پس‌زمینه و حاشیه روی نمای ثابت PDF هم اعمال می‌شوند.',
+  'pdf_settings_reflow_note': 'تغییر اندازهٔ قلم، فاصلهٔ خطوط یا نوع قلم به‌صورت خودکار محتوای صفحه را بازچینی می‌کند؛ پس‌زمینه و حاشیه روی نمای ثابت PDF هم اعمال می‌شوند.',
   'adaptive_image_crop_label': 'پیش‌نمایش برش از صفحهٔ اصلی PDF',
   'adaptive_open_original_page': 'بازگشت به صفحهٔ اصلی PDF',
   'adaptive_original_page_short': 'صفحهٔ اصلی',
@@ -189,13 +184,10 @@ const Map<String, String> _faStrings = {
   'adaptive_annotation_save_failed': 'ذخیره انجام نشد.',
   'adaptive_note_title': 'یادداشت',
   'adaptive_bookmark_title': 'نشان',
-  'adaptive_image_fallback':
-      'تصویر در متن تطبیقی بازسازی نشد. برای دیدن تصویر اصلی، صفحه را باز کنید.',
-  'adaptive_table_fallback':
-      'چیدمان سلول‌های جدول ممکن است در متن تطبیقی تغییر کرده باشد. برای دیدن جدول اصلی، صفحه را باز کنید.',
+  'adaptive_image_fallback': 'تصویر در متن تطبیقی بازسازی نشد. برای دیدن تصویر اصلی، صفحه را باز کنید.',
+  'adaptive_table_fallback': 'چیدمان سلول‌های جدول ممکن است در متن تطبیقی تغییر کرده باشد. برای دیدن جدول اصلی، صفحه را باز کنید.',
   'adaptive_table_open_original': 'دیدن جدول در صفحهٔ اصلی',
-  'adaptive_scanned_fallback':
-      'متن این صفحه با OCR خوانده نشد. برای دیدن محتوای اصلی، صفحه را باز کنید.',
+  'adaptive_scanned_fallback': 'متن این صفحه با OCR خوانده نشد. برای دیدن محتوای اصلی، صفحه را باز کنید.',
   'adaptive_empty_page': 'این صفحه محتوای متنی یا تصویری قابل نمایش ندارد.',
   'adaptive_failed_page':
       'پردازش این صفحه انجام نشد. برای دیدن صفحهٔ اصلی آن را باز کنید.',
@@ -210,7 +202,8 @@ const Map<String, String> _faStrings = {
   'magnifier_invert': 'معکوس',
   'magnifier_contrast': 'کنتراست بالا',
   'magnifier_reset_zoom': 'بازنشانی بزرگ‌نمایی',
-  'magnifier_denied': 'دسترسی به دوربین داده نشد. می‌توانید از تنظیمات برنامه فعال کنید.',
+  'magnifier_denied':
+      'دسترسی به دوربین داده نشد. می‌توانید از تنظیمات برنامه فعال کنید.',
   'magnifier_unavailable': 'دوربینی پیدا نشد.',
   'magnifier_error': 'راه‌اندازی دوربین ممکن نشد.',
   'settings_title': 'تنظیمات',
@@ -233,8 +226,7 @@ const Map<String, String> _faStrings = {
   'settings_tts_preload': 'آماده‌سازی صدای بخش بعد',
   'settings_audio': 'صدا و خواندن',
   'settings_tts': 'صدای طبیعی فارسی',
-  'settings_tts_desc':
-      'متن فقط هنگام پخش به سرور خصوصی فرستاده می‌شود و صدا روی دستگاه ذخیره می‌ماند.',
+  'settings_tts_desc': 'متن فقط هنگام پخش به سرور خصوصی فرستاده می‌شود و صدا روی دستگاه ذخیره می‌ماند.',
   'settings_base_url': 'نشانی سرور',
   'settings_username': 'نام کاربری',
   'settings_password': 'رمز عبور',
@@ -245,8 +237,7 @@ const Map<String, String> _faStrings = {
   'settings_show_password': 'نمایش رمز',
   'settings_hide_password': 'پنهان کردن رمز',
   'settings_summary': 'خلاصه‌سازی',
-  'settings_summary_desc':
-      'فقط با دکمه خلاصه، متن به سرویس خلاصه فرستاده می‌شود. سهمیه رایگان: ۵ درخواست در روز.',
+  'settings_summary_desc': 'فقط با دکمه خلاصه، متن به سرویس خلاصه فرستاده می‌شود. سهمیه رایگان: ۵ درخواست در روز.',
   'settings_summary_url': 'نشانی سرویس خلاصه',
   'settings_summary_key': 'کلید شخصی (اختیاری)',
   'settings_security': 'امنیت و قفل',
@@ -262,25 +253,26 @@ const Map<String, String> _faStrings = {
   'settings_clear_cache': 'پاک کردن صدای ذخیره‌شده',
   'settings_cache_cleared': 'حافظه صدا پاک شد.',
   'settings_reset': 'بازگرداندن تنظیمات به حالت اولیه',
-  'settings_reset_confirm': 'همه تنظیمات خواندن به حالت پیش‌فرض برمی‌گردد. ادامه می‌دهید؟',
+  'settings_reset_confirm':
+      'همه تنظیمات خواندن به حالت پیش‌فرض برمی‌گردد. ادامه می‌دهید؟',
   'settings_about': 'درباره دسترسا',
-  'settings_about_body':
-      'دسترسا موبایل، ساخته ناجینو، برای مطالعه آرام و در دسترس است. هیچ حساب کاربری، تبلیغ یا ردیاب ندارد.',
+  'settings_about_body': 'دسترسا موبایل، ساخته ناجینو، برای مطالعه آرام و در دسترس است. هیچ حساب کاربری، تبلیغ یا ردیاب ندارد.',
   'settings_privacy': 'سیاست حریم خصوصی',
   'settings_version': 'نسخه',
   'summary_title': 'خلاصه',
   'summary_loading': 'در حال خلاصه کردن…',
   'summary_empty': 'متنی برای خلاصه کردن وجود ندارد.',
-  'summary_rate_limited': 'سهمیه رایگان امروز تمام شده است. فردا دوباره تلاش کنید.',
+  'summary_rate_limited':
+      'سهمیه رایگان امروز تمام شده است. فردا دوباره تلاش کنید.',
   'summary_too_short': 'متن برای خلاصه کردن کوتاه است.',
   'summary_failed': 'خلاصه کردن انجام نشد. دوباره تلاش کنید.',
   'summary_network': 'اتصال به سرویس خلاصه برقرار نشد.',
-  'summary_disclaimer': 'این خلاصه با هوش مصنوعی ساخته شده و ممکن است ناقص باشد.',
+  'summary_disclaimer':
+      'این خلاصه با هوش مصنوعی ساخته شده و ممکن است ناقص باشد.',
   'summary_scope_page': 'همین صفحه',
   'summary_scope_rest': 'از این صفحه تا پایان',
   'settings_dictionary': 'فرهنگ لغت و ترجمه هوشمند (Gemini)',
-  'settings_dictionary_desc':
-      'در حالت استفاده رایگان، ممکن است به‌دلیل محدودیت سهمیه با خطای سقف درخواست مواجه شوید؛ برای استفادهٔ راحت و بدون محدودیت، کلید API جمینای شخصی خود را ثبت کنید. کلید شما فقط به‌صورت رمزگذاری‌شده در دستگاه نگهداری می‌شود.',
+  'settings_dictionary_desc': 'در حالت استفاده رایگان، ممکن است به‌دلیل محدودیت سهمیه با خطای سقف درخواست مواجه شوید؛ برای استفادهٔ راحت و بدون محدودیت، کلید API جمینای شخصی خود را ثبت کنید. کلید شما فقط به‌صورت رمزگذاری‌شده در دستگاه نگهداری می‌شود.',
   'settings_gemini_key': 'کلید API جمینای شخصی',
   'settings_gemini_key_invalid': 'فرمت کلید API جمینای معتبر نیست.',
   'word_meaning_action': 'معنی و ترجمه',
@@ -291,15 +283,11 @@ const Map<String, String> _faStrings = {
   'word_meaning_missing_key':
       'برای ترجمه و معنی کلمات، کلید API جمینای شخصی خود را وارد کنید.',
   'word_meaning_set_key': 'تنظیم کلید API',
-  'word_meaning_invalid_key':
-      'کلید API جمینای نامعتبر است یا دسترسی ندارد.',
-  'word_meaning_rate_limited':
-      'سهمیه استفاده رایگان جمینای موقتاً پر شده است. برای استفاده راحت‌تر، کلید API شخصی خود را ثبت کنید.',
+  'word_meaning_invalid_key': 'کلید API جمینای نامعتبر است یا دسترسی ندارد.',
+  'word_meaning_rate_limited': 'سهمیه استفاده رایگان جمینای موقتاً پر شده است. برای استفاده راحت‌تر، کلید API شخصی خود را ثبت کنید.',
   'word_meaning_notice_title': 'نکته پیش از استفاده از ترجمه و معنی کلمه',
-  'word_meaning_notice_body':
-      'این قابلیت در حالت رایگان از سهمیهٔ عمومی استفاده می‌کند و ممکن است به‌دلیل مصرف کاربران به محدودیت (Limit) بخورد. برای استفادهٔ راحت، پایدار و بدون وقفه، بهتر است کلید API شخصی خودتان را وارد کنید؛ کلید شما رمزگذاری‌شده فقط روی همین دستگاه می‌ماند.',
-  'word_meaning_notice_no_key_body':
-      'استفادهٔ رایگان جمینای محدودیت سهمیه دارد. برای استفادهٔ راحت و بدون محدودیت، بهتر است کلید API شخصی خودتان را وارد کنید؛ کلید شما رمزگذاری‌شده فقط روی همین دستگاه نگهداری می‌شود.',
+  'word_meaning_notice_body': 'این قابلیت در حالت رایگان از سهمیهٔ عمومی استفاده می‌کند و ممکن است به‌دلیل مصرف کاربران به محدودیت (Limit) بخورد. برای استفادهٔ راحت، پایدار و بدون وقفه، بهتر است کلید API شخصی خودتان را وارد کنید؛ کلید شما رمزگذاری‌شده فقط روی همین دستگاه می‌ماند.',
+  'word_meaning_notice_no_key_body': 'استفادهٔ رایگان جمینای محدودیت سهمیه دارد. برای استفادهٔ راحت و بدون محدودیت، بهتر است کلید API شخصی خودتان را وارد کنید؛ کلید شما رمزگذاری‌شده فقط روی همین دستگاه نگهداری می‌شود.',
   'word_meaning_notice_set_key': 'ثبت کلید API شخصی',
   'word_meaning_notice_continue': 'ادامه با سهمیه رایگان',
   'word_meaning_shared_badge': 'حالت رایگان اشتراکی • ثبت کلید شخصی',
@@ -311,15 +299,13 @@ const Map<String, String> _faStrings = {
   'lock_body': 'برای تغییر تنظیمات، رمز چهاررقمی را وارد کنید.',
   'lock_unlock': 'باز کردن',
   'lock_forgot': 'رمز را فراموش کرده‌اید؟',
-  'lock_forgot_help':
-      'برای بازنشانی رمز، برنامه را حذف و دوباره نصب کنید. اسناد شما حذف نمی‌شوند.',
+  'lock_forgot_help': 'برای بازنشانی رمز، برنامه را حذف و دوباره نصب کنید. اسناد شما حذف نمی‌شوند.',
   'onboarding_pin_title': 'رمز جدید',
   'onboarding_pin_confirm': 'تکرار رمز',
   'onboarding_pin_saved': 'قفل تنظیمات فعال شد.',
   'settings_launcher': 'صفحه اصلی اندروید',
   'settings_launcher_toggle': 'استفاده به عنوان صفحه اصلی ساده',
-  'settings_launcher_desc':
-      'با فعال کردن این گزینه، می‌توانید دسترسا را به عنوان صفحه اصلی پیش‌فرض گوشی انتخاب کنید.',
+  'settings_launcher_desc': 'با فعال کردن این گزینه، می‌توانید دسترسا را به عنوان صفحه اصلی پیش‌فرض گوشی انتخاب کنید.',
   'settings_launcher_choose': 'انتخاب دسترسا در تنظیمات خانه',
   'reader_toc': 'فهرست مطالب',
   'reader_toc_empty': 'این سند فهرست مطالب ندارد.',
@@ -337,10 +323,8 @@ const Map<String, String> _faStrings = {
   'pdf_highlight_ocr_busy': 'در حال تشخیص متن صفحه…',
   'pdf_highlight_ocr_failed': 'تشخیص متن این صفحه ممکن نشد. دوباره تلاش کنید.',
   'pdf_highlight_ocr_no_word': 'کلمه‌ای در این نقطه پیدا نشد.',
-  'pdf_highlight_ocr_busy_hint':
-      'در حال تشخیص متن صفحه… برای انتخاب کلمه کمی صبر کنید و دوباره لمس طولانی کنید.',
-  'pdf_highlight_ocr_ready_hint':
-      'متن صفحه آماده است؛ برای هایلایت روی یک کلمه لمس طولانی کنید و دسته‌ها را بکشید.',
+  'pdf_highlight_ocr_busy_hint': 'در حال تشخیص متن صفحه… برای انتخاب کلمه کمی صبر کنید و دوباره لمس طولانی کنید.',
+  'pdf_highlight_ocr_ready_hint': 'متن صفحه آماده است؛ برای هایلایت روی یک کلمه لمس طولانی کنید و دسته‌ها را بکشید.',
   'pdf_highlight_handle_start': 'دسته شروع انتخاب',
   'pdf_highlight_handle_end': 'دسته پایان انتخاب',
   'pdf_color_yellow': 'زرد',
@@ -378,32 +362,23 @@ const Map<String, String> _faStrings = {
   'magnifier_tab': 'ذره‌بین',
   'about_tab': 'درباره ما',
   'about_title': 'درباره دسترسا',
-  'about_intro':
-      'دسترسا موبایل، ساخته ناجینو، یک همراه آرام و دسترس‌پذیر برای مطالعه کتاب‌ها و اسناد PDF است. این برنامه بدون حساب کاربری، تبلیغات و ردیاب طراحی شده تا تمرکز و حریم خصوصی شما حفظ شود.',
+  'about_intro': 'دسترسا موبایل، ساخته ناجینو، یک همراه آرام و دسترس‌پذیر برای مطالعه کتاب‌ها و اسناد PDF است. این برنامه بدون حساب کاربری، تبلیغات و ردیاب طراحی شده تا تمرکز و حریم خصوصی شما حفظ شود.',
   'about_permissions_title': 'دسترسی‌ها و مجوزهای برنامه',
-  'about_permissions_subtitle':
-      'دسترسا فقط زمانی از هر دسترسی استفاده می‌کند که خودتان قابلیت مربوط به آن را به کار ببرید:',
+  'about_permissions_subtitle': 'دسترسا فقط زمانی از هر دسترسی استفاده می‌کند که خودتان قابلیت مربوط به آن را به کار ببرید:',
   'about_perm_files_title': 'فایل‌ها و اسناد PDF',
-  'about_perm_files_body':
-      'دسترسا دسترسی دائمی به تمام حافظه گوشی ندارد و تنها همان فایل PDF را باز می‌کند که از انتخابگر فایل یا بخش اشتراک‌گذاری برگزینید.',
+  'about_perm_files_body': 'دسترسا دسترسی دائمی به تمام حافظه گوشی ندارد و تنها همان فایل PDF را باز می‌کند که از انتخابگر فایل یا بخش اشتراک‌گذاری برگزینید.',
   'about_perm_camera_title': 'دوربین (فقط برای ذره‌بین)',
-  'about_perm_camera_body':
-      'فقط هنگام باز کردن «ذره‌بین متن» برای بزرگ‌نمایی و تشخیص متن صفحات چاپی فعال می‌شود و هیچ تصویری به‌طور خودکار ذخیره یا ارسال نمی‌گردد.',
+  'about_perm_camera_body': 'فقط هنگام باز کردن «ذره‌بین متن» برای بزرگ‌نمایی و تشخیص متن صفحات چاپی فعال می‌شود و هیچ تصویری به‌طور خودکار ذخیره یا ارسال نمی‌گردد.',
   'about_perm_network_title': 'اینترنت (اختیاری)',
-  'about_perm_network_body':
-      'مطالعه و بزرگ‌نمایی PDF کاملاً آفلاین انجام می‌شود. اینترنت فقط برای خوانش صوتی آنلاین، خلاصه‌سازی متن یا فرهنگ لغت Gemini با کلید API شخصی شما کاربرد دارد.',
+  'about_perm_network_body': 'مطالعه و بزرگ‌نمایی PDF کاملاً آفلاین انجام می‌شود. اینترنت فقط برای خوانش صوتی آنلاین، خلاصه‌سازی متن یا فرهنگ لغت Gemini با کلید API شخصی شما کاربرد دارد.',
   'about_perm_audio_title': 'پخش صدا در پس‌زمینه',
-  'about_perm_audio_body':
-      'برای ادامه خوانش صوتی هنگام خاموش بودن صفحه و نمایش کنترل‌های پخش در اعلان سیستم استفاده می‌شود.',
+  'about_perm_audio_body': 'برای ادامه خوانش صوتی هنگام خاموش بودن صفحه و نمایش کنترل‌های پخش در اعلان سیستم استفاده می‌شود.',
   'about_perm_privacy_title': 'امنیت کلیدها و قفل تنظیمات',
-  'about_perm_privacy_body':
-      'کلیدهای API و کد پین محافظ تنظیمات به‌صورت رمزگذاری‌شده فقط روی دستگاه ذخیره می‌شوند و صفحات ورود رمز از اسکرین‌شات محافظت می‌گردند.',
+  'about_perm_privacy_body': 'کلیدهای API و کد پین محافظ تنظیمات به‌صورت رمزگذاری‌شده فقط روی دستگاه ذخیره می‌شوند و صفحات ورود رمز از اسکرین‌شات محافظت می‌گردند.',
   'about_accessibility_title': 'امکانات دسترس‌پذیری مطالعه',
-  'about_accessibility_body':
-      'شامل پروفایل‌های آماده برای حساسیت نوری، دیسلکسیا، اوتیسم/ADHD و کم‌بینایی، نمای متن روان با تغییر فونت و فاصله خطوط، خط‌کش مطالعه، کارت نقل‌قول و خوانش صوتی فارسی.',
+  'شامل پریست‌های کاربردی و غیرپزشکی برای تمرکز بیشتر، متن درشت و کنتراست بالا، صفحه‌خوان، خواندن ساده و روان، نور ملایم، کنترل راحت، تفکیک رنگ و میدان دید؛ همراه با متن تطبیقی، خط‌کش مطالعه، کارت نقل‌قول و خوانش صوتی فارسی.',
   'about_website_title': 'سایت اصلی دسترسا',
-  'about_website_desc':
-      'برای آشنایی بیشتر با نسخه وب، افزونه مرورگر و راهنمای دسترسا به وب‌سایت رسمی سر بزنید.',
+  'about_website_desc': 'برای آشنایی بیشتر با نسخه وب، افزونه مرورگر و راهنمای دسترسا به وب‌سایت رسمی سر بزنید.',
   'about_open_website': 'مشاهده سایت اصلی dastresa.ir',
   'about_open_link_failed': 'باز کردن لینک در مرورگر انجام نشد.',
   'settings_open_about': 'درباره ما و توضیح دسترسی‌ها',
@@ -416,6 +391,33 @@ const Map<String, String> _faStrings = {
   'pdf_read_from_here': 'خواندن از اینجا',
   'pdf_reflow_pages_tab': 'صفحات بازچینی',
   'pdf_font_toolbar_label': 'اندازه قلم',
+  'a11y_selector_title': 'چه چیزی مطالعه را راحت‌تر می‌کند؟',
+  'a11y_selector_disclaimer': 'این گزینه‌ها فقط تنظیمات خواندن را آماده می‌کنند و تشخیص یا درمان پزشکی نیستند. هر مورد را می‌توانید جداگانه تغییر دهید یا با گزینهٔ دیگری ترکیب کنید.',
+  'a11y_preview_title': 'پیش‌نمایش زندهٔ تنظیمات',
+  'a11y_none_skip': 'هیچ‌کدام / تنظیم دستی',
+  'a11y_advanced_presets': 'پریست‌های تخصصی‌تر (تفکیک رنگ و میدان دید)',
+  'a11y_combine_action': '+ ترکیب با این گزینه',
+  'a11y_combined_badge': 'ترکیب‌شده',
+  'a11y_undo': 'لغو آخرین تغییر',
+  'a11y_apply_preset': 'اعمال و ذخیره',
+  'a11y_theme_paper': 'کاغذی روشن',
+  'a11y_theme_cool': 'کاغذی سرد',
+  'a11y_theme_warm_gray': 'خاکستری گرم',
+  'a11y_theme_amber_dark': 'کهربایی تاریک',
+  'a11y_theme_pure_high': 'کنتراست مطلق',
+  'a11y_width_factor': 'عرض ستون خواندن',
+  'a11y_preserve_images': 'حفظ رنگ اصلی تصاویر و نمودارهای PDF',
+  'a11y_color_distinction': 'برچسب و خط‌دور متمایز برای هایلایت‌ها (تفکیک رنگ)',
+  'a11y_focus_mode': 'حالت تمرکز (نوارهای خلوت‌تر)',
+  'a11y_reduce_motion': 'کاهش حرکت و انیمیشن‌ها',
+  'a11y_one_handed': 'چیدمان تک‌دستی و کنترل‌های دسترسی‌پذیرتر',
+  'a11y_ruler_lines': 'تعداد خط نوار تمرکز',
+  'a11y_ruler_dim': 'تیرگی اطراف خط‌کش',
+  'a11y_break_timer': 'یادآور اختیاری استراحت',
+  'a11y_break_off': 'خاموش',
+  'a11y_break_15': '۱۵ دقیقه',
+  'a11y_break_25': '۲۵ دقیقه',
+  'a11y_break_banner': 'زمان استراحت کوتاه مطالعه رسید (یادآور اختیاری).',
 };
 
 const Map<String, String> _enStrings = {
@@ -438,16 +440,14 @@ const Map<String, String> _enStrings = {
   'of': 'of',
   'settings': 'Settings',
   'onboarding_welcome_title': 'Welcome to Dastresa',
-  'onboarding_welcome_body':
-      'Dastresa is a calm, simplified space for reading PDFs, using a magnifier, and listening to Persian text. Everything stays on your device.',
+  'onboarding_welcome_body': 'Dastresa is a calm, simplified space for reading PDFs, using a magnifier, and listening to Persian text. Everything stays on your device.',
   'onboarding_language_title': 'App language',
-  'onboarding_language_body': 'Choose the language for menus and text. You can change it later.',
+  'onboarding_language_body':
+      'Choose the language for menus and text. You can change it later.',
   'onboarding_profile_title': 'Reading profile',
-  'onboarding_profile_body':
-      'Pick a profile to set text size, contrast, and reading tools automatically.',
+  'onboarding_profile_body': 'Pick a profile to set text size, contrast, and reading tools automatically.',
   'onboarding_lock_title': 'Settings lock',
-  'onboarding_lock_body':
-      'Add a 4-digit PIN so settings are not changed by accident. This step is optional.',
+  'onboarding_lock_body': 'Add a 4-digit PIN so settings are not changed by accident. This step is optional.',
   'onboarding_set_pin': 'Set a 4-digit PIN',
   'onboarding_skip_pin': 'Continue without a PIN',
   'onboarding_ready': 'Ready',
@@ -459,8 +459,7 @@ const Map<String, String> _enStrings = {
   'home_profile_prefix': 'Profile:',
   'home_my_highlights': 'My Highlights',
   'home_all_highlights': 'All highlights',
-  'home_no_highlights':
-      'No highlights saved yet. Select or highlight text inside any PDF to see it here.',
+  'home_no_highlights': 'No highlights saved yet. Select or highlight text inside any PDF to see it here.',
   'home_magnifier': 'Text Magnifier',
   'home_magnifier_hint': 'Zoom in on labels, medicine boxes, and small print',
   'home_settings': 'Settings & Lock',
@@ -518,9 +517,9 @@ const Map<String, String> _enStrings = {
   'reader_tts_resume': 'Resume',
   'reader_tts_preparing': 'Preparing audio…',
   'reader_tts_chunk': 'Part',
-  'reader_tts_fallback': 'Natural voice is unavailable; using the device voice.',
-  'reader_tts_unconfigured':
-      'Add the natural-voice server details in Settings. Using the device voice for now.',
+  'reader_tts_fallback':
+      'Natural voice is unavailable; using the device voice.',
+  'reader_tts_unconfigured': 'Add the natural-voice server details in Settings. Using the device voice for now.',
   'reader_summary': 'Summarize this page',
   'reader_summary_document': 'Summarize from this page to the end',
   'reader_menu': 'Reading tools',
@@ -536,8 +535,7 @@ const Map<String, String> _enStrings = {
   'pdf_contrast': 'Page contrast',
   'pdf_focus_card_action': 'Readable zoom',
   'pdf_focus_card_title': 'Readable selected text',
-  'pdf_focus_card_hint':
-      'The original PDF layout stays untouched; your selection is displayed larger here for easier reading.',
+  'pdf_focus_card_hint': 'The original PDF layout stays untouched; your selection is displayed larger here for easier reading.',
   'pdf_focus_read': 'Read selection',
   'pdf_tts_speed': 'Speech speed',
   'pdf_tts_prev_part': 'Previous part',
@@ -561,13 +559,11 @@ const Map<String, String> _enStrings = {
   'adaptive_theme_dark': 'Dark',
   'adaptive_theme_high_contrast': 'High contrast',
   'pdf_settings_subtitle': 'Original PDF • Fixed layout',
-  'pdf_settings_fixed_note':
-      'The original PDF keeps its fixed layout; font size is applied by zooming the page, and line spacing and font can only change in Adaptive text.',
+  'pdf_settings_fixed_note': 'The original PDF keeps its fixed layout; font size is applied by zooming the page, and line spacing and font can only change in Adaptive text.',
   'pdf_settings_mode_label': 'How typography applies to PDF',
   'pdf_settings_mode_reflow': 'Auto-reflow content (recommended)',
   'pdf_settings_mode_zoom': 'Zoom fixed PDF page',
-  'pdf_settings_reflow_note':
-      'Changing font size, line spacing, or font automatically reflows text at your current page; theme and page margin also apply directly to the fixed PDF view.',
+  'pdf_settings_reflow_note': 'Changing font size, line spacing, or font automatically reflows text at your current page; theme and page margin also apply directly to the fixed PDF view.',
   'adaptive_image_crop_label': 'Cropped preview from original PDF page',
   'adaptive_open_original_page': 'Return to the original PDF page',
   'adaptive_original_page_short': 'Original page',
@@ -583,13 +579,10 @@ const Map<String, String> _enStrings = {
   'adaptive_annotation_save_failed': 'Could not save.',
   'adaptive_note_title': 'Note',
   'adaptive_bookmark_title': 'Bookmark',
-  'adaptive_image_fallback':
-      'This image was not reconstructed in adaptive text. Open the original page to see it.',
-  'adaptive_table_fallback':
-      'Table cell layout may change in adaptive text. Open the original page to see the table.',
+  'adaptive_image_fallback': 'This image was not reconstructed in adaptive text. Open the original page to see it.',
+  'adaptive_table_fallback': 'Table cell layout may change in adaptive text. Open the original page to see the table.',
   'adaptive_table_open_original': 'View table on original page',
-  'adaptive_scanned_fallback':
-      'No OCR text was recovered for this page. Open the original page to see its content.',
+  'adaptive_scanned_fallback': 'No OCR text was recovered for this page. Open the original page to see its content.',
   'adaptive_empty_page': 'This page has no displayable text or image content.',
   'adaptive_failed_page':
       'This page could not be processed. Open the original page to view it.',
@@ -604,7 +597,8 @@ const Map<String, String> _enStrings = {
   'magnifier_invert': 'Invert',
   'magnifier_contrast': 'High contrast',
   'magnifier_reset_zoom': 'Reset zoom',
-  'magnifier_denied': 'Camera access was denied. You can enable it in system settings.',
+  'magnifier_denied':
+      'Camera access was denied. You can enable it in system settings.',
   'magnifier_unavailable': 'No camera was found.',
   'magnifier_error': 'The camera could not be started.',
   'settings_title': 'Settings',
@@ -627,8 +621,7 @@ const Map<String, String> _enStrings = {
   'settings_tts_preload': 'Preload the next audio part',
   'settings_audio': 'Audio & reading aloud',
   'settings_tts': 'Natural Persian voice',
-  'settings_tts_desc':
-      'Text is sent to the private server only when played, and audio is cached on this device.',
+  'settings_tts_desc': 'Text is sent to the private server only when played, and audio is cached on this device.',
   'settings_base_url': 'Server URL',
   'settings_username': 'Username',
   'settings_password': 'Password',
@@ -639,8 +632,7 @@ const Map<String, String> _enStrings = {
   'settings_show_password': 'Show password',
   'settings_hide_password': 'Hide password',
   'settings_summary': 'Summarization',
-  'settings_summary_desc':
-      'Text is sent to the summary service only when you tap Summarize. Free tier: 5 requests per day.',
+  'settings_summary_desc': 'Text is sent to the summary service only when you tap Summarize. Free tier: 5 requests per day.',
   'settings_summary_url': 'Summary service URL',
   'settings_summary_key': 'Personal key (optional)',
   'settings_security': 'Security & lock',
@@ -656,25 +648,26 @@ const Map<String, String> _enStrings = {
   'settings_clear_cache': 'Clear cached audio',
   'settings_cache_cleared': 'Cached audio was cleared.',
   'settings_reset': 'Reset settings to defaults',
-  'settings_reset_confirm': 'All reading settings return to defaults. Continue?',
+  'settings_reset_confirm':
+      'All reading settings return to defaults. Continue?',
   'settings_about': 'About Dastresa',
-  'settings_about_body':
-      'Dastresa Mobile by Najino is built for calm, accessible reading. No account, ads, or trackers.',
+  'settings_about_body': 'Dastresa Mobile by Najino is built for calm, accessible reading. No account, ads, or trackers.',
   'settings_privacy': 'Privacy policy',
   'settings_version': 'Version',
   'summary_title': 'Summary',
   'summary_loading': 'Summarizing…',
   'summary_empty': 'There is no text to summarize.',
-  'summary_rate_limited': 'The free daily quota is used up. Please try tomorrow.',
+  'summary_rate_limited':
+      'The free daily quota is used up. Please try tomorrow.',
   'summary_too_short': 'The text is too short to summarize.',
   'summary_failed': 'Summarization failed. Please try again.',
   'summary_network': 'Could not reach the summary service.',
-  'summary_disclaimer': 'This summary is generated by AI and may be incomplete.',
+  'summary_disclaimer':
+      'This summary is generated by AI and may be incomplete.',
   'summary_scope_page': 'This page',
   'summary_scope_rest': 'From this page to the end',
   'settings_dictionary': 'Smart Dictionary & Translation (Gemini)',
-  'settings_dictionary_desc':
-      'Free shared usage may hit rate limits; for smooth, uninterrupted access, enter your personal Gemini API key. Your key stays encrypted only on your device.',
+  'settings_dictionary_desc': 'Free shared usage may hit rate limits; for smooth, uninterrupted access, enter your personal Gemini API key. Your key stays encrypted only on your device.',
   'settings_gemini_key': 'Personal Gemini API key',
   'settings_gemini_key_invalid': 'Invalid Gemini API key format.',
   'word_meaning_action': 'Meaning & Translate',
@@ -685,15 +678,11 @@ const Map<String, String> _enStrings = {
   'word_meaning_missing_key':
       'Enter your personal Gemini API key to translate and look up words.',
   'word_meaning_set_key': 'Set API key',
-  'word_meaning_invalid_key':
-      'The Gemini API key is invalid or unauthorized.',
-  'word_meaning_rate_limited':
-      'Free Gemini quota limit reached. Enter your own personal API key for uninterrupted use.',
+  'word_meaning_invalid_key': 'The Gemini API key is invalid or unauthorized.',
+  'word_meaning_rate_limited': 'Free Gemini quota limit reached. Enter your own personal API key for uninterrupted use.',
   'word_meaning_notice_title': 'Before using translation & word lookup',
-  'word_meaning_notice_body':
-      'Free shared usage may hit API rate limits. For smooth and uninterrupted use, we recommend entering your own personal Gemini API key (stored encrypted only on your device).',
-  'word_meaning_notice_no_key_body':
-      'Free Gemini usage is subject to quota limits. For uninterrupted translations, please enter your own personal Gemini API key (stored encrypted only on your device).',
+  'word_meaning_notice_body': 'Free shared usage may hit API rate limits. For smooth and uninterrupted use, we recommend entering your own personal Gemini API key (stored encrypted only on your device).',
+  'word_meaning_notice_no_key_body': 'Free Gemini usage is subject to quota limits. For uninterrupted translations, please enter your own personal Gemini API key (stored encrypted only on your device).',
   'word_meaning_notice_set_key': 'Set personal API key',
   'word_meaning_notice_continue': 'Continue with free tier',
   'word_meaning_shared_badge': 'Free shared tier • Use personal key',
@@ -705,8 +694,7 @@ const Map<String, String> _enStrings = {
   'lock_body': 'Enter the 4-digit PIN to change settings.',
   'lock_unlock': 'Unlock',
   'lock_forgot': 'Forgot the PIN?',
-  'lock_forgot_help':
-      'To reset the PIN, uninstall and reinstall the app. Your documents stay on the device.',
+  'lock_forgot_help': 'To reset the PIN, uninstall and reinstall the app. Your documents stay on the device.',
   'onboarding_pin_title': 'New PIN',
   'onboarding_pin_confirm': 'Confirm PIN',
   'onboarding_pin_saved': 'Settings lock enabled.',
@@ -729,12 +717,11 @@ const Map<String, String> _enStrings = {
   'pdf_highlight_save_failed': 'Could not save or delete the highlight.',
   'pdf_highlight_no_text': 'No text found to highlight.',
   'pdf_highlight_ocr_busy': 'Reading text on this page…',
-  'pdf_highlight_ocr_failed': 'Could not read text on this page. Please try again.',
+  'pdf_highlight_ocr_failed':
+      'Could not read text on this page. Please try again.',
   'pdf_highlight_ocr_no_word': 'No word found at this position.',
-  'pdf_highlight_ocr_busy_hint':
-      'Reading the text on this page… Wait a moment, then long-press again to select a word.',
-  'pdf_highlight_ocr_ready_hint':
-      'Page text is ready. Long-press a word to highlight it, then drag the handles.',
+  'pdf_highlight_ocr_busy_hint': 'Reading the text on this page… Wait a moment, then long-press again to select a word.',
+  'pdf_highlight_ocr_ready_hint': 'Page text is ready. Long-press a word to highlight it, then drag the handles.',
   'pdf_highlight_handle_start': 'Selection start handle',
   'pdf_highlight_handle_end': 'Selection end handle',
   'pdf_color_yellow': 'Yellow',
@@ -772,37 +759,27 @@ const Map<String, String> _enStrings = {
   'magnifier_tab': 'Magnifier',
   'about_tab': 'About',
   'about_title': 'About Dastresa',
-  'about_intro':
-      'Dastresa Mobile by Najino is a calm, accessible companion for reading PDF books and documents. It is built with no user accounts, ads, or trackers to protect your focus and privacy.',
+  'about_intro': 'Dastresa Mobile by Najino is a calm, accessible companion for reading PDF books and documents. It is built with no user accounts, ads, or trackers to protect your focus and privacy.',
   'about_permissions_title': 'App Permissions & Access',
-  'about_permissions_subtitle':
-      'Dastresa only uses each permission when you actively use its corresponding feature:',
+  'about_permissions_subtitle': 'Dastresa only uses each permission when you actively use its corresponding feature:',
   'about_perm_files_title': 'Files & PDF documents',
-  'about_perm_files_body':
-      'Dastresa does not scan your entire storage; it only opens the specific PDF files you choose via the file picker or share sheet.',
+  'about_perm_files_body': 'Dastresa does not scan your entire storage; it only opens the specific PDF files you choose via the file picker or share sheet.',
   'about_perm_camera_title': 'Camera (Magnifier only)',
-  'about_perm_camera_body':
-      'Used strictly while Text Magnifier is open to zoom and extract text from printed pages. No camera photos are saved or uploaded automatically.',
+  'about_perm_camera_body': 'Used strictly while Text Magnifier is open to zoom and extract text from printed pages. No camera photos are saved or uploaded automatically.',
   'about_perm_network_title': 'Internet (Optional)',
-  'about_perm_network_body':
-      'PDF reading and magnification work fully offline. Internet is used only if you invoke online neural voice, AI summarization, or Gemini word lookup with your own API key.',
+  'about_perm_network_body': 'PDF reading and magnification work fully offline. Internet is used only if you invoke online neural voice, AI summarization, or Gemini word lookup with your own API key.',
   'about_perm_audio_title': 'Background audio playback',
-  'about_perm_audio_body':
-      'Allows voice reading to keep playing when the screen locks and provides system media notification controls.',
+  'about_perm_audio_body': 'Allows voice reading to keep playing when the screen locks and provides system media notification controls.',
   'about_perm_privacy_title': 'Local key & PIN protection',
-  'about_perm_privacy_body':
-      'API keys and your caregiver PIN stay encrypted on your device, and PIN/settings screens are shielded against screenshots.',
+  'about_perm_privacy_body': 'API keys and your caregiver PIN stay encrypted on your device, and PIN/settings screens are shielded against screenshots.',
   'about_accessibility_title': 'Reading Accessibility Features',
-  'about_accessibility_body':
-      'Includes tailored reading profiles (light sensitivity, dyslexia, autism/ADHD, low vision), reflow reading with custom spacing and fonts, reading ruler, quote cards, and Persian voice reading.',
+  'Includes practical, non-clinical presets for focus, larger high-contrast text, screen-reader navigation, simplified and fluent reading, gentle lighting, motor comfort, color distinction, and field of view — alongside adaptive reflow, a reading ruler, quote cards, and Persian TTS.',
   'about_website_title': 'Official Dastresa Website',
-  'about_website_desc':
-      'Visit the official website to explore Dastresa web tools, browser extension, and accessibility guides.',
+  'about_website_desc': 'Visit the official website to explore Dastresa web tools, browser extension, and accessibility guides.',
   'about_open_website': 'Visit dastresa.ir',
   'about_open_link_failed': 'Could not open the link in a browser.',
   'settings_open_about': 'About Us & Permissions',
-  'adaptive_ocr_low_confidence':
-      'OCR confidence is low on this page; open the original PDF if anything looks uncertain.',
+  'adaptive_ocr_low_confidence': 'OCR confidence is low on this page; open the original PDF if anything looks uncertain.',
   'adaptive_ocr_low_badge': 'OCR • Low conf.',
   'adaptive_headers_hidden': 'Repeated headers/footers hidden',
   'adaptive_headers_show': 'Show',
@@ -810,4 +787,33 @@ const Map<String, String> _enStrings = {
   'pdf_read_from_here': 'Read from here',
   'pdf_reflow_pages_tab': 'Reflow pages',
   'pdf_font_toolbar_label': 'Font size',
+  'a11y_selector_title': 'What makes reading easier?',
+  'a11y_selector_disclaimer': 'These options tune display ergonomics only and are not medical advice or diagnosis. Every setting can be edited, combined, or reset.',
+  'a11y_preview_title': 'Live reading preview',
+  'a11y_none_skip': 'None / Manual customization',
+  'a11y_advanced_presets':
+      'Specialized presets (Color Distinction & Field of View)',
+  'a11y_combine_action': '+ Combine preset',
+  'a11y_combined_badge': 'Combined',
+  'a11y_undo': 'Undo last change',
+  'a11y_apply_preset': 'Apply & save',
+  'a11y_theme_paper': 'Paper Light',
+  'a11y_theme_cool': 'Cool Paper',
+  'a11y_theme_warm_gray': 'Warm Gray',
+  'a11y_theme_amber_dark': 'Amber Dark',
+  'a11y_theme_pure_high': 'Pure High Contrast',
+  'a11y_width_factor': 'Reading column width',
+  'a11y_preserve_images': 'Preserve original colors in PDF figures & charts',
+  'a11y_color_distinction':
+      'Text labels & outlines on highlights (Color Distinction)',
+  'a11y_focus_mode': 'Focus mode (quieter reader bars)',
+  'a11y_reduce_motion': 'Reduce motion and transitions',
+  'a11y_one_handed': 'One-handed accessible page controls',
+  'a11y_ruler_lines': 'Focus ruler lines',
+  'a11y_ruler_dim': 'Surrounding dimness',
+  'a11y_break_timer': 'Optional study break reminder',
+  'a11y_break_off': 'Off',
+  'a11y_break_15': '15 min',
+  'a11y_break_25': '25 min',
+  'a11y_break_banner': 'Optional study break reminder reached.',
 };

@@ -25,12 +25,15 @@ Future<void> showReadingSettingsPanel({
   ValueChanged<double>? onFontScale,
   ValueChanged<double>? onLineHeight,
   ValueChanged<double>? onMargin,
+  ValueChanged<double>? onWidthFactor,
   ValueChanged<String>? onFontFamily,
   ValueChanged<ReaderThemeId>? onTheme,
   ValueChanged<double>? onBrightness,
   ValueChanged<double>? onContrast,
+  ValueChanged<bool>? onPreserveOriginalImages,
   ValueChanged<double>? onRulerHeight,
   ValueChanged<double>? onSpeechRate,
+  VoidCallback? onOpenPresets,
   VoidCallback? onResetPdfView,
   VoidCallback? onResetSettings,
 }) {
@@ -59,12 +62,15 @@ Future<void> showReadingSettingsPanel({
             onFontScale: onFontScale,
             onLineHeight: onLineHeight,
             onMargin: onMargin,
+            onWidthFactor: onWidthFactor,
             onFontFamily: onFontFamily,
             onTheme: onTheme,
             onBrightness: onBrightness,
             onContrast: onContrast,
+            onPreserveOriginalImages: onPreserveOriginalImages,
             onRulerHeight: onRulerHeight,
             onSpeechRate: onSpeechRate,
+            onOpenPresets: onOpenPresets,
             onResetPdfView: onResetPdfView,
             onResetSettings: onResetSettings,
           );
@@ -145,12 +151,15 @@ class ReadingSettingsSheet extends StatefulWidget {
     this.onFontScale,
     this.onLineHeight,
     this.onMargin,
+    this.onWidthFactor,
     this.onFontFamily,
     this.onTheme,
     this.onBrightness,
     this.onContrast,
+    this.onPreserveOriginalImages,
     this.onRulerHeight,
     this.onSpeechRate,
+    this.onOpenPresets,
     this.onResetPdfView,
     this.onResetSettings,
   });
@@ -177,12 +186,15 @@ class ReadingSettingsSheet extends StatefulWidget {
   final ValueChanged<double>? onFontScale;
   final ValueChanged<double>? onLineHeight;
   final ValueChanged<double>? onMargin;
+  final ValueChanged<double>? onWidthFactor;
   final ValueChanged<String>? onFontFamily;
   final ValueChanged<ReaderThemeId>? onTheme;
   final ValueChanged<double>? onBrightness;
   final ValueChanged<double>? onContrast;
+  final ValueChanged<bool>? onPreserveOriginalImages;
   final ValueChanged<double>? onRulerHeight;
   final ValueChanged<double>? onSpeechRate;
+  final VoidCallback? onOpenPresets;
   final VoidCallback? onResetPdfView;
   final VoidCallback? onResetSettings;
 
@@ -194,11 +206,13 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
   late double _fontScale;
   late double _lineHeight;
   late double _margin;
+  late double _widthFactor;
   late String _fontFamily;
   late ReaderThemeId _theme;
   late bool _reflowOnPdf;
   late double _brightness;
   late double _contrast;
+  late bool _preserveImages;
   late double _rulerHeight;
   late double _speechRate;
 
@@ -208,12 +222,14 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
     _fontScale = widget.settings.fontScale;
     _lineHeight = widget.settings.lineHeight.clamp(1.4, 2.8);
     _margin = widget.settings.readerMargin.clamp(12.0, 48.0);
+    _widthFactor = widget.settings.readerWidthFactor.clamp(0.55, 1.0);
     _fontFamily = widget.settings.readerFontFamily;
     _theme = widget.effectiveTheme ?? widget.settings.themeId;
     _reflowOnPdf = widget.onReflowOnPdfTypographyChanged != null &&
         widget.reflowOnPdfTypography;
     _brightness = widget.settings.pdfBrightness.clamp(-0.35, 0.35);
     _contrast = widget.settings.pdfContrast.clamp(0.75, 1.85);
+    _preserveImages = widget.settings.preserveOriginalImagesInPdf;
     _rulerHeight = widget.settings.rulerHeightFraction.clamp(0.06, 0.32);
     _speechRate = widget.settings.speechRate.clamp(0.75, 1.50);
   }
@@ -222,10 +238,20 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
     switch (id) {
       case ReaderThemeId.light:
         return widget.strings['adaptive_theme_light'];
+      case ReaderThemeId.paper:
+        return widget.strings['a11y_theme_paper'];
       case ReaderThemeId.sepia:
         return widget.strings['adaptive_theme_sepia'];
+      case ReaderThemeId.cool:
+        return widget.strings['a11y_theme_cool'];
+      case ReaderThemeId.warmGray:
+        return widget.strings['a11y_theme_warm_gray'];
       case ReaderThemeId.dark:
         return widget.strings['adaptive_theme_dark'];
+      case ReaderThemeId.amberDark:
+        return widget.strings['a11y_theme_amber_dark'];
+      case ReaderThemeId.pureHigh:
+        return widget.strings['a11y_theme_pure_high'];
       case ReaderThemeId.highContrast:
         return widget.strings['adaptive_theme_high_contrast'];
     }
@@ -257,7 +283,11 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
         : const BorderRadius.vertical(top: Radius.circular(24));
 
     return Theme(
-      data: buildAppTheme(_theme),
+      data: buildAppTheme(
+        _theme,
+        minTargetDp: widget.settings.minTargetDp,
+        reduceMotion: widget.settings.reduceMotion,
+      ),
       child: Material(
         elevation: 14,
         shadowColor: Colors.black54,
@@ -303,6 +333,18 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
                           ),
                         ),
                       ),
+                      if (widget.onOpenPresets != null)
+                        IconButton(
+                          key: const ValueKey('pdf_open_presets_button'),
+                          tooltip: strings['pdf_profile_label'],
+                          onPressed: () {
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            }
+                            widget.onOpenPresets!.call();
+                          },
+                          icon: const Icon(Icons.accessibility_new_rounded),
+                        ),
                       if (Navigator.of(context).canPop())
                         IconButton(
                           visualDensity: VisualDensity.compact,
@@ -513,33 +555,80 @@ class _ReadingSettingsSheetState extends State<ReadingSettingsSheet> {
                   const SizedBox(height: 8),
 
                   _sectionLabel(strings['adaptive_theme'], palette),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final theme in const [
-                        ReaderThemeId.light,
-                        ReaderThemeId.sepia,
-                        ReaderThemeId.dark,
-                        ReaderThemeId.highContrast,
-                      ])
-                        ChoiceChip(
-                          key: ValueKey('adaptive-theme-${theme.name}'),
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            _themeLabel(theme),
-                            style: const TextStyle(fontFamily: 'Vazirmatn'),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final theme in const [
+                          ReaderThemeId.light,
+                          ReaderThemeId.sepia,
+                          ReaderThemeId.dark,
+                          ReaderThemeId.highContrast,
+                          ReaderThemeId.paper,
+                          ReaderThemeId.cool,
+                          ReaderThemeId.warmGray,
+                          ReaderThemeId.amberDark,
+                          ReaderThemeId.pureHigh,
+                        ]) ...[
+                          ChoiceChip(
+                            key: ValueKey('adaptive-theme-${theme.name}'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              _themeLabel(theme),
+                              style: const TextStyle(fontFamily: 'Vazirmatn'),
+                            ),
+                            selected: _theme == theme,
+                            onSelected: widget.onTheme == null
+                                ? null
+                                : (_) {
+                                    setState(() => _theme = theme);
+                                    widget.onTheme?.call(theme);
+                                  },
                           ),
-                          selected: _theme == theme,
-                          onSelected: widget.onTheme == null
-                              ? null
-                              : (_) {
-                                  setState(() => _theme = theme);
-                                  widget.onTheme?.call(theme);
-                                },
-                        ),
-                    ],
+                          const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
                   ),
+                  if (widget.onWidthFactor != null && !lineHeightLocked) ...[
+                    const SizedBox(height: 8),
+                    _sectionLabel(
+                      '${strings['a11y_width_factor']} • ${number((_widthFactor * 100).round())}%',
+                      palette,
+                    ),
+                    Slider(
+                      key: const ValueKey('adaptive-width-factor-slider'),
+                      value: _widthFactor,
+                      min: 0.55,
+                      max: 1.0,
+                      divisions: 9,
+                      activeColor: palette.accent,
+                      onChanged: (value) {
+                        setState(() => _widthFactor = value);
+                        widget.onWidthFactor?.call(value);
+                      },
+                    ),
+                  ],
+                  if (widget.fixedLayout &&
+                      widget.onPreserveOriginalImages != null) ...[
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        strings['a11y_preserve_images'],
+                        style: TextStyle(
+                          fontFamily: 'Vazirmatn',
+                          fontSize: 13.5,
+                          color: palette.text,
+                        ),
+                      ),
+                      value: _preserveImages,
+                      onChanged: (value) {
+                        setState(() => _preserveImages = value);
+                        widget.onPreserveOriginalImages?.call(value);
+                      },
+                    ),
+                  ],
                   if (widget.fixedLayout && widget.onBrightness != null) ...[
                     const SizedBox(height: 10),
                     _sectionLabel(

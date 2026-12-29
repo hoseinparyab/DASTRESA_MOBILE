@@ -1,8 +1,32 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_settings.dart';
+
+/// Computes WCAG 2.2 relative luminance for an sRGB color channel.
+double _linearizeChannel(double channel) => channel <= 0.04045
+    ? channel / 12.92
+    : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+
+/// WCAG 2.2 relative luminance in `[0.0, 1.0]`.
+double wcagRelativeLuminance(Color color) {
+  final r = _linearizeChannel(color.r);
+  final g = _linearizeChannel(color.g);
+  final b = _linearizeChannel(color.b);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/// WCAG 2.2 contrast ratio between two opaque colors (`1.0 .. 21.0`).
+double wcagContrastRatio(Color foreground, Color background) {
+  final l1 = wcagRelativeLuminance(foreground);
+  final l2 = wcagRelativeLuminance(background);
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 class ReaderPalette {
   const ReaderPalette({
@@ -31,28 +55,78 @@ class ReaderPalette {
           surface: Color(0xFFFFFFFF),
           text: Color(0xFF0F172A),
           mutedText: Color(0xFF475569),
-          accent: Color(0xFF0284C7),
-          divider: Color(0xFFCBD5E1),
+          accent: Color(0xFF0369A1),
+          divider: Color(0xFF7C8798),
+          isDark: false,
+        );
+      case ReaderThemeId.paper:
+        return const ReaderPalette(
+          background: Color(0xFFFAFAF9),
+          surface: Color(0xFFFFFFFF),
+          text: Color(0xFF202124),
+          mutedText: Color(0xFF4B4E54),
+          accent: Color(0xFF0B57A4),
+          divider: Color(0xFF767B84),
           isDark: false,
         );
       case ReaderThemeId.sepia:
         return const ReaderPalette(
-          background: Color(0xFFF4ECDD),
-          surface: Color(0xFFFFF9EE),
-          text: Color(0xFF2E2A22),
-          mutedText: Color(0xFF5D5445),
-          accent: Color(0xFF7B5A2B),
-          divider: Color(0xFFE0D3BC),
+          background: Color(0xFFF4E8D0),
+          surface: Color(0xFFFAF2E2),
+          text: Color(0xFF30271F),
+          mutedText: Color(0xFF524538),
+          accent: Color(0xFF6E4916),
+          divider: Color(0xFF8C7A62),
+          isDark: false,
+        );
+      case ReaderThemeId.cool:
+        return const ReaderPalette(
+          background: Color(0xFFEAF2F8),
+          surface: Color(0xFFF7FBFE),
+          text: Color(0xFF1E293B),
+          mutedText: Color(0xFF3F4E63),
+          accent: Color(0xFF0369A1),
+          divider: Color(0xFF64748B),
+          isDark: false,
+        );
+      case ReaderThemeId.warmGray:
+        return const ReaderPalette(
+          background: Color(0xFFE7E2DA),
+          surface: Color(0xFFF2EEE8),
+          text: Color(0xFF252422),
+          mutedText: Color(0xFF494640),
+          accent: Color(0xFF2D5A7B),
+          divider: Color(0xFF78736A),
           isDark: false,
         );
       case ReaderThemeId.dark:
         return const ReaderPalette(
-          background: Color(0xFF020617),
-          surface: Color(0xFF0F172A),
-          text: Color(0xFFF8FAFC),
+          background: Color(0xFF121212),
+          surface: Color(0xFF1A1C1E),
+          text: Color(0xFFF5F5F5),
           mutedText: Color(0xFFCBD5E1),
           accent: Color(0xFF38BDF8),
-          divider: Color(0xFF334155),
+          divider: Color(0xFF64748B),
+          isDark: true,
+        );
+      case ReaderThemeId.amberDark:
+        return const ReaderPalette(
+          background: Color(0xFF1B1811),
+          surface: Color(0xFF252017),
+          text: Color(0xFFF7DF90),
+          mutedText: Color(0xFFDEC270),
+          accent: Color(0xFFF7DF90),
+          divider: Color(0xFF8A7952),
+          isDark: true,
+        );
+      case ReaderThemeId.pureHigh:
+        return const ReaderPalette(
+          background: Color(0xFF000000),
+          surface: Color(0xFF0A0A0A),
+          text: Color(0xFFFFFFFF),
+          mutedText: Color(0xFFE5E7EB),
+          accent: Color(0xFF67E8F9),
+          divider: Color(0xFF94A3B8),
           isDark: true,
         );
       case ReaderThemeId.highContrast:
@@ -62,7 +136,7 @@ class ReaderPalette {
           text: Color(0xFFFDE047),
           mutedText: Color(0xFFFEF08A),
           accent: Color(0xFFFDE047),
-          divider: Color(0xFF854D0E),
+          divider: Color(0xFFB47A18),
           isDark: true,
         );
     }
@@ -88,18 +162,19 @@ ColorScheme _schemeFor(ReaderPalette p) {
       ? p.accent.withValues(alpha: 0.22)
       : p.accent.withValues(alpha: 0.14);
   final secondary =
-      p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A);
+      p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+  final error = p.isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
   return ColorScheme(
     brightness: brightness,
     primary: p.accent,
-    onPrimary: p.isDark ? const Color(0xFF020617) : Colors.white,
+    onPrimary: p.isDark ? const Color(0xFF081018) : Colors.white,
     primaryContainer: primaryContainer,
     onPrimaryContainer: p.text,
     secondary: secondary,
-    onSecondary: p.isDark ? const Color(0xFF020617) : Colors.white,
+    onSecondary: p.isDark ? const Color(0xFF052E16) : Colors.white,
     secondaryContainer: secondary.withValues(alpha: 0.16),
     onSecondaryContainer: p.text,
-    error: p.isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
+    error: error,
     onError: p.isDark ? Colors.black : Colors.white,
     surface: p.surface,
     surfaceContainerLowest: p.background,
@@ -123,8 +198,13 @@ ColorScheme _schemeFor(ReaderPalette p) {
   );
 }
 
-ThemeData buildAppTheme(ReaderThemeId themeId) {
+ThemeData buildAppTheme(
+  ReaderThemeId themeId, {
+  double minTargetDp = 48.0,
+  bool reduceMotion = false,
+}) {
   final palette = ReaderPalette.of(themeId);
+  final safeMinTarget = minTargetDp.clamp(48.0, 64.0).toDouble();
   final base = ThemeData(
     useMaterial3: true,
     brightness: palette.isDark ? Brightness.dark : Brightness.light,
@@ -133,7 +213,8 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
     scaffoldBackgroundColor: palette.background,
   );
 
-  const tapSize = Size(56, 56);
+  final tapSize = Size(math.max(56.0, safeMinTarget), math.max(56.0, safeMinTarget));
+  final controlTapSize = Size(safeMinTarget, safeMinTarget);
   const rounded = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(18)),
   );
@@ -247,7 +328,7 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(48, 50)),
+        minimumSize: WidgetStatePropertyAll(Size(safeMinTarget, math.max(50.0, safeMinTarget))),
         textStyle: const WidgetStatePropertyAll(
           TextStyle(
             fontFamily: 'Vazirmatn',
@@ -266,7 +347,7 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
       ),
     ),
     listTileTheme: ListTileThemeData(
-      minTileHeight: 56,
+      minTileHeight: math.max(56.0, safeMinTarget),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       iconColor: palette.accent,
       titleTextStyle: TextStyle(
@@ -298,7 +379,7 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: palette.accent,
-        minimumSize: const Size(48, 48),
+        minimumSize: controlTapSize,
         textStyle: const TextStyle(
           fontFamily: 'Vazirmatn',
           fontSize: 16,
@@ -308,7 +389,7 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
-        minimumSize: const Size(48, 48),
+        minimumSize: controlTapSize,
         foregroundColor: palette.text,
       ),
     ),
@@ -443,17 +524,63 @@ ThemeData buildAppTheme(ReaderThemeId themeId) {
         color: palette.mutedText,
       ),
     ),
-    pageTransitionsTheme: const PageTransitionsTheme(
-      builders: {
-        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
-        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
-      },
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: reduceMotion
+          ? const {
+              TargetPlatform.android: _NoMotionPageTransitionsBuilder(),
+              TargetPlatform.iOS: _NoMotionPageTransitionsBuilder(),
+              TargetPlatform.windows: _NoMotionPageTransitionsBuilder(),
+              TargetPlatform.macOS: _NoMotionPageTransitionsBuilder(),
+              TargetPlatform.linux: _NoMotionPageTransitionsBuilder(),
+            }
+          : const {
+              TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+              TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+              TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+              TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+              TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+            },
     ),
   );
 }
+
+class _NoMotionPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _NoMotionPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) =>
+      child;
+}
+
+/// Gentle cool-paper tint applied to fixed-layout PDF pages in the cool theme.
+const List<double> coolPaperColorMatrix = [
+  0.86, 0.04, 0.02, 0, 10,
+  0.04, 0.89, 0.04, 0, 10,
+  0.03, 0.05, 0.90, 0, 14,
+  0, 0, 0, 1, 0,
+];
+
+/// Gentle warm-gray tint to soften glare on white fixed-layout PDF pages.
+const List<double> warmGrayColorMatrix = [
+  0.84, 0.06, 0.02, 0, 4,
+  0.05, 0.83, 0.03, 0, 2,
+  0.03, 0.04, 0.80, 0, 0,
+  0, 0, 0, 1, 0,
+];
+
+/// Warm amber-on-dark color matrix for fixed-layout PDFs in amberDark theme.
+const List<double> amberDarkColorMatrix = [
+  -0.96, 0, 0, 0, 247,
+  0, -0.87, 0, 0, 223,
+  0, 0, -0.56, 0, 144,
+  0, 0, 0, 1, 0,
+];
 
 /// Color matrix that inverts rendered PDF pixels for night reading.
 const List<double> invertColorMatrix = [
