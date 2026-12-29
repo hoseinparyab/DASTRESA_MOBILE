@@ -91,6 +91,8 @@ class AdaptiveReaderView extends StatefulWidget {
     this.sharedPageCache,
     this.sharedPaginationCache,
     this.extractor,
+    this.onVirtualPageChanged,
+    this.showStandaloneNavControls = false,
   }) : assert(document != null || (pageLoader != null && sourcePageCount != null));
 
   final PdfDocument? document;
@@ -123,12 +125,14 @@ class AdaptiveReaderView extends StatefulWidget {
   final Map<int, AdaptivePageData>? sharedPageCache;
   final LinkedHashMap<String, AdaptivePaginationResult>? sharedPaginationCache;
   final AdaptiveExtractor? extractor;
+  final void Function(int currentIndex, int totalPages)? onVirtualPageChanged;
+  final bool showStandaloneNavControls;
 
   @override
-  State<AdaptiveReaderView> createState() => _AdaptiveReaderViewState();
+  State<AdaptiveReaderView> createState() => AdaptiveReaderViewState();
 }
 
-class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
+class AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   final PageController _pageController = PageController();
   late AdaptiveExtractor _extractor;
 
@@ -167,10 +171,34 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   // enters the arena first, drives the page drag itself, and rejects taps/long
   // presses so selection and buttons underneath keep working.
   double? _swipeStartPixels;
+  double? _swipeStartGlobalX;
   int? _swipeStartPage;
   int? _swipeTargetPage;
   int _swipeGeneration = 0;
   bool _swipeActive = false;
+
+  int get currentVirtualIndex => _currentIndex;
+  int get totalVirtualPages => _result?.pages.length ?? 0;
+  bool get canGoPreviousVirtual => totalVirtualPages > 0 && _currentIndex > 0;
+  bool get canGoNextVirtual =>
+      totalVirtualPages > 0 && _currentIndex + 1 < totalVirtualPages;
+
+  /// Turns Reflow virtual pages without slide animation in Paper Mode / Reduce
+  /// Motion, or smoothly otherwise. Returns true if the page moved.
+  bool stepVirtualPage(int delta) {
+    final result = _result;
+    if (result == null || result.pages.isEmpty) return false;
+    final target = (_currentIndex + delta).clamp(0, result.pages.length - 1);
+    if (target == _currentIndex) return false;
+    _swipeGeneration++;
+    _swipeActive = false;
+    _swipeTargetPage = null;
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(target);
+    }
+    _applyUserPage(target);
+    return true;
+  }
 
   String? _persistedDocumentId;
   AdaptiveAnchor? _savedAnchor;
@@ -712,6 +740,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     });
     _jumpToIndex(target, programmatic: true);
     _notifyAnchor();
+    widget.onVirtualPageChanged?.call(target, result.pages.length);
     if (pageChanged && resolvedAnchor != null) {
       widget.onSourcePageChanged?.call(resolvedAnchor.sourcePage);
     }
@@ -779,6 +808,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     });
     if (anchor != null) {
       _notifyAnchor();
+      widget.onVirtualPageChanged?.call(index, result.pages.length);
       widget.onSourcePageChanged?.call(anchor.sourcePage);
       _scheduleSavePosition();
       final fa = widget.settings.language == AppLanguage.fa;
@@ -805,22 +835,30 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
         result.pages.length < 2 ||
         !_pageController.hasClients) {
       _swipeStartPixels = null;
+      _swipeStartGlobalX = null;
       _swipeStartPage = null;
       return;
     }
     final position = _pageController.position;
     if (!position.hasViewportDimension || !position.hasPixels) {
       _swipeStartPixels = null;
+      _swipeStartGlobalX = null;
       _swipeStartPage = null;
       return;
     }
     _programmaticTarget = null;
     _swipeStartPixels = position.pixels;
+    _swipeStartGlobalX = details.globalPosition.dx;
     _swipeStartPage = _pageController.page?.round() ?? _currentIndex;
     _swipeActive = true;
   }
 
   void _handleSwipeUpdate(DragUpdateDetails details) {
+    if (widget.settings.paperMode ||
+        widget.settings.reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return;
+    }
     final start = _swipeStartPixels;
     if (start == null || !_pageController.hasClients) return;
     final position = _pageController.position;
@@ -840,8 +878,10 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
 
   void _handleSwipeEnd(DragEndDetails details) {
     final startPixels = _swipeStartPixels;
+    final startGlobalX = _swipeStartGlobalX;
     final startPage = _swipeStartPage;
     _swipeStartPixels = null;
+    _swipeStartGlobalX = null;
     _swipeStartPage = null;
     final result = _result;
     if (startPixels == null ||
@@ -862,18 +902,28 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
     // Positive logical velocity advances to the next reflow page on both LTR
     // and RTL layouts.
     final logicalVelocity = reversed ? primaryVelocity : -primaryVelocity;
-    // Positive distance means the content was pulled toward the next page.
-    final distance = position.pixels - startPixels;
+    final isStaticTurn = widget.settings.paperMode ||
+        widget.settings.reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    final rawDx = startGlobalX == null
+        ? 0.0
+        : (details.globalPosition.dx - startGlobalX);
+    final logicalDx = reversed ? rawDx : -rawDx;
+    final distance = isStaticTurn ? 0.0 : (position.pixels - startPixels);
     final viewport = position.viewportDimension;
-    const flingVelocity = 320.0;
+    const flingVelocity = 280.0;
     var target = startPage;
     if (logicalVelocity > flingVelocity) {
       target = startPage + 1;
     } else if (logicalVelocity < -flingVelocity) {
       target = startPage - 1;
-    } else if (distance > viewport * 0.22) {
+    } else if (isStaticTurn && logicalDx > 48.0) {
       target = startPage + 1;
-    } else if (distance < -viewport * 0.22) {
+    } else if (isStaticTurn && logicalDx < -48.0) {
+      target = startPage - 1;
+    } else if (!isStaticTurn && distance > viewport * 0.22) {
+      target = startPage + 1;
+    } else if (!isStaticTurn && distance < -viewport * 0.22) {
       target = startPage - 1;
     }
     target = target.clamp(0, result.pages.length - 1);
@@ -883,6 +933,7 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   void _handleSwipeCancel() {
     final startPage = _swipeStartPage;
     _swipeStartPixels = null;
+    _swipeStartGlobalX = null;
     _swipeStartPage = null;
     final result = _result;
     if (startPage == null ||
@@ -897,6 +948,20 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
   }
 
   void _settleSwipe(int target, int startPage) {
+    final noAnimation = widget.settings.paperMode ||
+        widget.settings.reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (noAnimation) {
+      _swipeTargetPage = null;
+      _swipeActive = false;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(target);
+      }
+      if (target != _currentIndex) {
+        _applyUserPage(target);
+      }
+      return;
+    }
     final generation = _swipeGeneration;
     _swipeTargetPage = target;
     final distance = (target - startPage).abs();
@@ -1281,7 +1346,9 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
                 ],
               ),
             ),
-          if (!_extractionDone && _totalSourcePages > 0)
+          if (!_extractionDone &&
+              _totalSourcePages > 0 &&
+              !widget.settings.paperMode)
             Semantics(
               label: strings['adaptive_preparing'],
               child: LinearProgressIndicator(
@@ -1300,6 +1367,8 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
               },
             ),
           ),
+          if (widget.showStandaloneNavControls)
+            _buildStandaloneNavFooter(context, strings, fa),
         ],
       ),
     );
@@ -1452,7 +1521,14 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (busy) ...[
-                CircularProgressIndicator(color: palette.accent),
+                if (widget.settings.paperMode)
+                  Icon(
+                    Icons.menu_book_outlined,
+                    size: 48,
+                    color: palette.accent,
+                  )
+                else
+                  CircularProgressIndicator(color: palette.accent),
                 const SizedBox(height: 16),
               ] else ...[
                 Icon(
@@ -1545,21 +1621,25 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
         ),
         // Translucent gesture surface above the page content. It only claims
         // horizontal drags; taps, long presses and selection handles fall
-        // through to the widgets underneath.
+        // through to the widgets underneath. Disabled during TalkBack/VoiceOver
+        // in Paper Mode so touch exploration swipes remain unobstructed.
         Positioned.fill(
           child: ExcludeSemantics(
-            child: GestureDetector(
-              key: const ValueKey('adaptive_swipe_surface'),
-              behavior: HitTestBehavior.translucent,
-              onHorizontalDragStart: _handleSwipeStart,
-              onHorizontalDragUpdate: _handleSwipeUpdate,
-              onHorizontalDragEnd: _handleSwipeEnd,
-              onHorizontalDragCancel: _handleSwipeCancel,
-              child: const SizedBox.expand(),
-            ),
+            child: (widget.settings.paperMode &&
+                    (MediaQuery.maybeAccessibleNavigationOf(context) ?? false))
+                ? const SizedBox.expand()
+                : GestureDetector(
+                    key: const ValueKey('adaptive_swipe_surface'),
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragStart: _handleSwipeStart,
+                    onHorizontalDragUpdate: _handleSwipeUpdate,
+                    onHorizontalDragEnd: _handleSwipeEnd,
+                    onHorizontalDragCancel: _handleSwipeCancel,
+                    child: const SizedBox.expand(),
+                  ),
           ),
         ),
-        if (_paginating)
+        if (_paginating && !widget.settings.paperMode)
           Positioned(
             top: 8,
             left: 0,
@@ -1579,6 +1659,84 @@ class _AdaptiveReaderViewState extends State<AdaptiveReaderView> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildStandaloneNavFooter(
+    BuildContext context,
+    AppStrings strings,
+    bool fa,
+  ) {
+    final palette = widget.palette;
+    final total = totalVirtualPages;
+    final current = total > 0 ? (_currentIndex.clamp(0, total - 1) + 1) : 0;
+    final targetSize = Size(
+      widget.settings.minTargetDp.clamp(48.0, 64.0),
+      widget.settings.minTargetDp.clamp(48.0, 64.0),
+    );
+    final label = total > 0
+        ? '${strings['page']} ${fa ? toPersianDigits('$current') : current}'
+            ' ${strings['of']} ${fa ? toPersianDigits('$total') : total}'
+        : strings['adaptive_preparing'];
+    return Container(
+      key: const ValueKey('adaptive_paper_nav_footer'),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(top: BorderSide(color: palette.divider)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          Flexible(
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('adaptive_prev_page'),
+              style: FilledButton.styleFrom(
+                minimumSize: targetSize,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+              onPressed: canGoPreviousVirtual ? () => stepVirtualPage(-1) : null,
+              icon: const Icon(Icons.navigate_before_rounded),
+              label: Text(
+                strings['reader_prev'],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Vazirmatn',
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: palette.text,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('adaptive_next_page'),
+              style: FilledButton.styleFrom(
+                minimumSize: targetSize,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              ),
+              onPressed: canGoNextVirtual ? () => stepVirtualPage(1) : null,
+              icon: const Icon(Icons.navigate_next_rounded),
+              label: Text(
+                strings['reader_next'],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

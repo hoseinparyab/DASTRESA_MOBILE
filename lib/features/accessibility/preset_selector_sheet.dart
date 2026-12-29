@@ -349,17 +349,33 @@ class _PresetSelectorSheetState extends State<PresetSelectorSheet> {
                                 child: const Text('A-'),
                               ),
                               const SizedBox(width: 6),
-                              OutlinedButton(
-                                key: const ValueKey('preset_preview_font_inc'),
-                                onPressed: () => setState(() {
-                                  _preview = _preview.copyWith(
-                                    fontScale: (_preview.fontScale + 0.15)
-                                        .clamp(1.0, 2.6),
-                                  );
-                                }),
-                                child: const Text('A+'),
+                            OutlinedButton(
+                              key: const ValueKey('preset_preview_font_inc'),
+                              onPressed: () => setState(() {
+                                _preview = _preview.copyWith(
+                                  fontScale:
+                                      (_preview.fontScale + 0.15).clamp(1.0, 2.6),
+                                );
+                              }),
+                              child: const Text('A+'),
+                            ),
+                            const SizedBox(width: 8),
+                            FilterChip(
+                              key: const ValueKey('preset_preview_paper_mode'),
+                              avatar: Icon(
+                                Icons.menu_book_outlined,
+                                size: 18,
+                                color: _preview.paperMode
+                                    ? theme.colorScheme.primary
+                                    : palette.text,
                               ),
-                              const SizedBox(width: 8),
+                              label: Text(strings['paper_mode']),
+                              selected: _preview.paperMode,
+                              onSelected: (enabled) => setState(() {
+                                _preview = _preview.copyWith(paperMode: enabled);
+                              }),
+                            ),
+                            const SizedBox(width: 8),
                               for (final themeOption in const [
                                 ReaderThemeId.paper,
                                 ReaderThemeId.warmGray,

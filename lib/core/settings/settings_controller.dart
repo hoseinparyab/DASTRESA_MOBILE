@@ -160,6 +160,16 @@ class SettingsController extends StateNotifier<AppSettings> {
         recordUndo: true,
       );
 
+  Future<void> setPaperMode(bool value) => patch(
+        (s) => s.copyWith(paperMode: value),
+        recordUndo: true,
+      );
+
+  Future<void> togglePaperMode() => patch(
+        (s) => s.copyWith(paperMode: !s.paperMode),
+        recordUndo: true,
+      );
+
   Future<void> setReduceMotion(bool value) => patch(
         (s) => s.copyWith(reduceMotion: value),
         recordUndo: true,

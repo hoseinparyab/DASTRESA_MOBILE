@@ -124,6 +124,7 @@ class AppSettings {
     this.rulerDimAmount = 0.25,
     this.rulerHeightFraction = 0.12,
     this.minTargetDp = 48.0,
+    this.paperMode = false,
     this.focusMode = false,
     this.simplifiedUi = false,
     this.reduceMotion = false,
@@ -181,6 +182,10 @@ class AppSettings {
   /// Minimum interactive control hit-target size in logical dp (`48`, `56`, `60`).
   final double minTargetDp;
 
+  /// Calm E-ink-inspired single-page static Paper Reading Mode (independent of
+  /// focus mode, reduce motion, and reading ruler).
+  final bool paperMode;
+
   final bool focusMode;
   final bool simplifiedUi;
   final bool reduceMotion;
@@ -223,6 +228,7 @@ class AppSettings {
     double? rulerDimAmount,
     double? rulerHeightFraction,
     double? minTargetDp,
+    bool? paperMode,
     bool? focusMode,
     bool? simplifiedUi,
     bool? reduceMotion,
@@ -266,6 +272,7 @@ class AppSettings {
           .toDouble(),
       rulerHeightFraction: rulerHeightFraction ?? this.rulerHeightFraction,
       minTargetDp: (minTargetDp ?? this.minTargetDp).clamp(48.0, 64.0).toDouble(),
+      paperMode: paperMode ?? this.paperMode,
       focusMode: focusMode ?? this.focusMode,
       simplifiedUi: simplifiedUi ?? this.simplifiedUi,
       reduceMotion: reduceMotion ?? this.reduceMotion,
@@ -308,6 +315,7 @@ class AppSettings {
         'rulerDimAmount': rulerDimAmount,
         'rulerHeightFraction': rulerHeightFraction,
         'minTargetDp': minTargetDp,
+        'paperMode': paperMode,
         'focusMode': focusMode,
         'simplifiedUi': simplifiedUi,
         'reduceMotion': reduceMotion,
@@ -369,6 +377,7 @@ class AppSettings {
       minTargetDp: ((json['minTargetDp'] as num?)?.toDouble() ?? 48.0)
           .clamp(48.0, 64.0)
           .toDouble(),
+      paperMode: json['paperMode'] as bool? ?? false,
       focusMode: json['focusMode'] as bool? ?? false,
       simplifiedUi: json['simplifiedUi'] as bool? ?? false,
       reduceMotion: json['reduceMotion'] as bool? ?? false,

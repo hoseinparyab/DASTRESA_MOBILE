@@ -419,6 +419,15 @@ const Map<String, String> _faStrings = {
   'a11y_break_15': '۱۵ دقیقه',
   'a11y_break_25': '۲۵ دقیقه',
   'a11y_break_banner': 'زمان استراحت کوتاه مطالعه رسید (یادآور اختیاری).',
+  'paper_mode': 'مطالعه کاغذی',
+  'paper_mode_on': 'حالت مطالعه کاغذی فعال شد',
+  'paper_mode_off': 'حالت مطالعه کاغذی خاموش شد',
+  'paper_mode_hint': 'نمایش تک‌صفحه و ثابت بدون انیمیشن ورق‌زدن یا پیمایش خودکار',
+  'paper_mode_exit': 'خروج از کاغذی',
+  'paper_mode_viewport_prev': 'بخش قبلی صفحه',
+  'paper_mode_viewport_next': 'بخش بعدی صفحه',
+  'paper_mode_free_zoom': 'بزرگ‌نمایی آزاد',
+  'paper_mode_fit_page': 'نمایش کامل صفحه',
 };
 
 const Map<String, String> _enStrings = {
@@ -818,4 +827,13 @@ const Map<String, String> _enStrings = {
   'a11y_break_15': '15 min',
   'a11y_break_25': '25 min',
   'a11y_break_banner': 'Optional study break reminder reached.',
+  'paper_mode': 'Paper Mode',
+  'paper_mode_on': 'Paper Reading Mode turned on',
+  'paper_mode_off': 'Paper Reading Mode turned off',
+  'paper_mode_hint': 'Static single-page reading without slide animations or auto-scroll',
+  'paper_mode_exit': 'Exit Paper Mode',
+  'paper_mode_viewport_prev': 'Previous page section',
+  'paper_mode_viewport_next': 'Next page section',
+  'paper_mode_free_zoom': 'Free zoom & pan',
+  'paper_mode_fit_page': 'Fit whole page',
 };

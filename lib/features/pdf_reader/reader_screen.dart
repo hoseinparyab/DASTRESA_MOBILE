@@ -35,6 +35,7 @@ import 'pdf_highlights.dart';
 import 'pdf_speech_sync.dart';
 import 'reader_pdf_appearance.dart';
 import 'reading_ruler.dart';
+import 'reading_session_controller.dart';
 import 'reading_settings_sheet.dart';
 import 'page_text_detection.dart';
 import 'region_ocr.dart';
@@ -67,6 +68,7 @@ enum _ReaderMenuAction {
   bookmark,
   annotations,
   highlight,
+  paperMode,
   ruler,
   invert,
   contrast,
@@ -80,9 +82,14 @@ enum _ReaderMenuAction {
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   final PdfViewerController _pdfController = PdfViewerController();
+  final GlobalKey<AdaptiveReaderViewState> _adaptiveViewKey =
+      GlobalKey<AdaptiveReaderViewState>();
+  final ReadingSessionController _sessionController =
+      ReadingSessionController();
   final PdfImageCacheBudget _pdfImageBudget = PdfImageCacheBudget(
     maximumBytes: 40 * 1024 * 1024,
   );
+  bool _paperFreeZoom = false;
   final Map<int, String> _pageTexts = {};
   final Map<int, PdfPageRawText> _rawPageTexts = {};
   final Set<int> _extracting = {};
@@ -1393,6 +1400,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _inspectTimer?.cancel();
     _hintDismissTimer?.cancel();
     _breakReminderTimer?.cancel();
+    _sessionController.dispose();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _rulerFraction.dispose();
     _speechSubscription?.cancel();
@@ -1503,12 +1511,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _jumpToPage(int page, {bool announce = true}) async {
     final target = page.clamp(1, _pageCount == 0 ? 1 : _pageCount);
+    final navToken = _sessionController.beginNavigation();
+    final settings = ref.read(settingsControllerProvider);
+    final noAnim = settings.paperMode ||
+        settings.reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     try {
-      await _pdfController.goToPage(pageNumber: target);
+      await _pdfController.goToPage(
+        pageNumber: target,
+        duration: noAnim ? Duration.zero : const Duration(milliseconds: 200),
+      );
     } catch (_) {
       // The viewer may not be attached yet; the page text still loads below.
     }
-    if (!mounted) return;
+    if (!mounted || !_sessionController.isCurrentNavigation(navToken)) return;
+    _sessionController.completeNavigation(navToken);
+    _sessionController.sync(currentSourcePage: target, totalSourcePages: _pageCount);
     setState(() {
       _page = target;
       _ocrSelection = null;
@@ -1526,6 +1544,71 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         '${context.strings['page']} ${toPersianDigits('$target')}',
         TextDirection.rtl,
       );
+    }
+  }
+
+  void _stepReaderPage(int delta) {
+    if (_reflow) {
+      _adaptiveViewKey.currentState?.stepVirtualPage(delta);
+      return;
+    }
+    final target = _page + delta;
+    if (target >= 1 && target <= _pageCount) {
+      unawaited(_jumpToPage(target));
+    }
+  }
+
+  Future<void> _stepFixedPdfViewport(double dyFraction) async {
+    if (!_pdfController.isReady) return;
+    final layout = _pdfController.layout;
+    final index = _page - 1;
+    if (index < 0 || index >= layout.pageLayouts.length) return;
+    final pageRect = layout.pageLayouts[index];
+    final zoom = _pdfController.currentZoom;
+    final viewH = _pdfController.viewSize.height;
+    if (zoom <= 0 || viewH <= 0) return;
+    final stepDocY = (viewH * 0.72 / zoom) * dyFraction;
+    final currentCenter = _pdfController.centerPosition;
+    final halfViewH = (viewH / 2) / zoom;
+    final minY = (pageRect.top + halfViewH).clamp(pageRect.top, pageRect.bottom);
+    final maxY =
+        (pageRect.bottom - halfViewH).clamp(pageRect.top, pageRect.bottom);
+    final nextY = (currentCenter.dy + stepDocY).clamp(minY, maxY).toDouble();
+    final matrix = _pdfController.calcMatrixFor(
+      Offset(currentCenter.dx, nextY),
+      zoom: zoom,
+    );
+    await _pdfController.goTo(matrix, duration: Duration.zero);
+  }
+
+  Future<void> _togglePaperMode() async {
+    final before = ref.read(settingsControllerProvider).paperMode;
+    await ref.read(settingsControllerProvider.notifier).togglePaperMode();
+    if (!mounted) return;
+    final after = !before;
+    setState(() {
+      if (!after) _paperFreeZoom = false;
+    });
+    _sessionController.sync(isPaperMode: after, paperFreeZoom: false);
+    final message = context.strings[after ? 'paper_mode_on' : 'paper_mode_off'];
+    if (!after || !ref.read(settingsControllerProvider).suppressNonessentialInterruptions) {
+      _showMessage(message);
+    }
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        message,
+        Directionality.of(context),
+      ),
+    );
+    if (!_reflow) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pdfController.isReady) {
+          unawaited(
+            _pdfController.goToPage(pageNumber: _page, duration: Duration.zero),
+          );
+        }
+      });
     }
   }
 
@@ -1730,7 +1813,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       return;
     }
     final settings = ref.read(settingsControllerProvider);
-    _autoContinue = settings.autoAdvancePages;
+    _autoContinue = settings.paperMode ? false : settings.autoAdvancePages;
     setState(() {
       _speechPage = page;
       _speechBaseOffset = offset;
@@ -1765,7 +1848,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     final settings = ref.read(settingsControllerProvider);
-    _autoContinue = settings.autoAdvancePages;
+    _autoContinue = settings.paperMode ? false : settings.autoAdvancePages;
     setState(() {
       _speechPage = _page;
       _speechBaseOffset = 0;
@@ -2136,6 +2219,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           pageNumber: _page,
         );
         return;
+      case _ReaderMenuAction.paperMode:
+        await _togglePaperMode();
+        return;
       case _ReaderMenuAction.ruler:
         await controller.toggleRuler();
         return;
@@ -2214,11 +2300,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
     final settings = resolved.effectiveSettings;
+    _sessionController.sync(
+      currentSourcePage: _page,
+      totalSourcePages: _pageCount,
+      isReflow: _reflow,
+      isPaperMode: settings.paperMode,
+      paperFreeZoom: _paperFreeZoom,
+    );
     _syncBreakTimer(settings.studyBreakMinutes);
     final palette = ReaderPalette.of(settings.themeId);
     final fa = settings.language == AppLanguage.fa;
     final reduceMotion =
-        resolved.reduceMotion || MediaQuery.disableAnimationsOf(context);
+        settings.paperMode ||
+        resolved.reduceMotion ||
+        MediaQuery.disableAnimationsOf(context);
     final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     return CallbackShortcuts(
@@ -2231,18 +2326,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           }
         },
         const SingleActivator(LogicalKeyboardKey.pageDown): () {
-          if (_page < _pageCount) _jumpToPage(_page + 1);
+          _stepReaderPage(1);
         },
         const SingleActivator(LogicalKeyboardKey.pageUp): () {
-          if (_page > 1) _jumpToPage(_page - 1);
+          _stepReaderPage(-1);
         },
         const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-          final target = isRtl ? _page - 1 : _page + 1;
-          if (target >= 1 && target <= _pageCount) _jumpToPage(target);
+          _stepReaderPage(isRtl ? -1 : 1);
         },
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-          final target = isRtl ? _page + 1 : _page - 1;
-          if (target >= 1 && target <= _pageCount) _jumpToPage(target);
+          _stepReaderPage(isRtl ? 1 : -1);
         },
         const SingleActivator(LogicalKeyboardKey.equal): () {
           if (_reflow) {
@@ -2297,6 +2390,24 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 ],
               ),
               actions: [
+                IconButton(
+                  key: const ValueKey('reader_paper_mode_toggle'),
+                  onPressed: _loading ? null : () => unawaited(_togglePaperMode()),
+                  tooltip: strings['paper_mode'],
+                  style: settings.paperMode
+                      ? IconButton.styleFrom(
+                          backgroundColor:
+                              palette.accent.withValues(alpha: 0.2),
+                          foregroundColor: palette.accent,
+                        )
+                      : null,
+                  icon: Icon(
+                    settings.paperMode
+                        ? Icons.menu_book_rounded
+                        : Icons.menu_book_outlined,
+                    size: 26,
+                  ),
+                ),
                 if (!_reflow)
                   IconButton(
                     key: const ValueKey('pdf_settings_button'),
@@ -2385,6 +2496,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         leading: const Icon(Icons.format_quote_rounded),
                         title: Text(strings['highlight_create']),
                       ),
+                    ),
+                    CheckedPopupMenuItem(
+                      value: _ReaderMenuAction.paperMode,
+                      checked: settings.paperMode,
+                      child: Text(strings['paper_mode']),
                     ),
                     CheckedPopupMenuItem(
                       value: _ReaderMenuAction.ruler,
@@ -2503,15 +2619,31 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               child: !_chromeVisible
                   ? SafeArea(
                       key: const ValueKey('restore_chrome'),
-                      child: IconButton.filledTonal(
-                        onPressed: () => _setChromeVisible(true),
-                        tooltip: strings['reader_exit_fullscreen'],
-                        style: IconButton.styleFrom(
-                          backgroundColor:
-                              palette.surface.withValues(alpha: 0.78),
-                          side: BorderSide(color: palette.divider, width: 1.1),
-                        ),
-                        icon: const Icon(Icons.fullscreen_exit_rounded),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          if (settings.paperMode)
+                            FilledButton.tonalIcon(
+                              key: const ValueKey('paper_mode_exit_pill'),
+                              onPressed: () => unawaited(_togglePaperMode()),
+                              style: FilledButton.styleFrom(
+                                backgroundColor:
+                                    palette.surface.withValues(alpha: 0.92),
+                              ),
+                              icon: const Icon(Icons.menu_book_rounded, size: 18),
+                              label: Text(strings['paper_mode_exit']),
+                            ),
+                          IconButton.filledTonal(
+                            onPressed: () => _setChromeVisible(true),
+                            tooltip: strings['reader_exit_fullscreen'],
+                            style: IconButton.styleFrom(
+                              backgroundColor:
+                                  palette.surface.withValues(alpha: 0.88),
+                              side: BorderSide(color: palette.divider, width: 1.1),
+                            ),
+                            icon: const Icon(Icons.fullscreen_exit_rounded),
+                          ),
+                        ],
                       ),
                     )
                   : const SizedBox.shrink(key: ValueKey('chrome_shown')),
@@ -2637,11 +2769,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   IconButton.filledTonal(
-                    onPressed: _page > 1 ? () => _jumpToPage(_page - 1) : null,
+                    onPressed: _sessionController.canGoPrevious
+                        ? () => _stepReaderPage(-1)
+                        : null,
                     tooltip: strings['reader_prev'],
                     style: IconButton.styleFrom(
                       minimumSize: const Size(48, 48),
-                      backgroundColor: palette.surface.withValues(alpha: 0.78),
+                      backgroundColor: palette.surface.withValues(alpha: 0.85),
                       side: BorderSide(color: palette.divider, width: 1.1),
                     ),
                     icon: const Icon(Icons.navigate_before_rounded, size: 28),
@@ -2652,7 +2786,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: palette.surface.withValues(alpha: 0.78),
+                      color: palette.surface.withValues(alpha: 0.85),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(color: palette.divider, width: 1.1),
                     ),
@@ -2668,13 +2802,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                   ),
                   IconButton.filledTonal(
-                    onPressed: _page < _pageCount
-                        ? () => _jumpToPage(_page + 1)
+                    onPressed: _sessionController.canGoNext
+                        ? () => _stepReaderPage(1)
                         : null,
                     tooltip: strings['reader_next'],
                     style: IconButton.styleFrom(
                       minimumSize: const Size(52, 52),
-                      backgroundColor: palette.surface.withValues(alpha: 0.88),
+                      backgroundColor: palette.surface.withValues(alpha: 0.90),
                       side: BorderSide(color: palette.divider, width: 1.2),
                     ),
                     icon: const Icon(Icons.navigate_next_rounded, size: 30),
@@ -3036,9 +3170,25 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       controller: _pdfController,
       params: PdfViewerParams(
         backgroundColor: palette.background,
-        layoutStrategy: SequentialPagesLayout(
-          margin: pdfMargin,
-        ),
+        layoutStrategy: (settings.paperMode && !_paperFreeZoom)
+            ? SequentialPagesLayout(
+                fitMode: PdfFitMode.fit,
+                margin: pdfMargin,
+              )
+            : SequentialPagesLayout(
+                margin: pdfMargin,
+              ),
+        paging: (settings.paperMode && !_paperFreeZoom)
+            ? const PdfPaging(duration: Duration.zero)
+            : null,
+        pageDropShadow: settings.paperMode
+            ? null
+            : const BoxShadow(
+                color: Colors.black54,
+                blurRadius: 4,
+                spreadRadius: 0,
+                offset: Offset(2, 2),
+              ),
         imageCacheBudget: _pdfImageBudget,
         maxImageBytesCachedOnMemory: _pdfImageBudget.maximumBytes,
         limitRenderingCache: true,
@@ -3219,12 +3369,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final targetZoom = (fitWidthZoom * factor)
           .clamp(pdf.minScale, pdf.maxScale)
           .toDouble();
+      final effectiveDuration = (settings.paperMode || settings.reduceMotion)
+          ? Duration.zero
+          : duration;
       if (targetZoom > 0 &&
           (targetZoom - pdf.currentZoom).abs() > 0.001) {
-        await pdf.setZoom(pdf.centerPosition, targetZoom, duration: duration);
+        await pdf.setZoom(
+          pdf.centerPosition,
+          targetZoom,
+          duration: effectiveDuration,
+        );
       }
       if (jumpToPage != null) {
-        await pdf.goToPage(pageNumber: jumpToPage);
+        await pdf.goToPage(
+          pageNumber: jumpToPage,
+          duration: effectiveDuration,
+        );
       }
     } catch (_) {
       // The viewer may have been detached or its layout may not be ready yet.
@@ -3649,7 +3809,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
 
     return AdaptiveReaderView(
-      key: ObjectKey(document),
+      key: _adaptiveViewKey,
       document: document,
       pageLoader: _loadAdaptivePage,
       documentId: _documentId,
@@ -3666,6 +3826,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       speechState: _speech,
       speechSourcePage: _speechPage,
       speechBaseOffset: _speechBaseOffset,
+      onVirtualPageChanged: (index, total) {
+        _sessionController.sync(
+          currentReflowIndex: index,
+          totalReflowPages: total,
+          isReflow: true,
+        );
+        if (mounted) setState(() {});
+      },
       onAnchorChanged: (anchor) => _activeReflowAnchor = anchor,
       onReadFromAnchor: (anchor) => unawaited(_speakFromReflowAnchor(anchor)),
       onSourcePageChanged: (page) {
@@ -3796,9 +3964,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     AppStrings strings,
     bool fa,
   ) {
-    final pageLabel = fa
-        ? '${strings['page']} ${toPersianDigits('$_page')} ${strings['of']} ${toPersianDigits('$_pageCount')}'
-        : '${strings['page']} $_page ${strings['of']} $_pageCount';
+    final virtualCount = _sessionController.totalReflowPages;
+    final virtualCurrent = virtualCount > 0
+        ? (_sessionController.currentReflowIndex.clamp(0, virtualCount - 1) + 1)
+        : 0;
+    final pageLabel = (_reflow && virtualCount > 0)
+        ? (fa
+            ? '${strings['page']} ${toPersianDigits('$virtualCurrent')} ${strings['of']} ${toPersianDigits('$virtualCount')} • ${strings['adaptive_original_page_chip']} ${toPersianDigits('$_page')}'
+            : '${strings['page']} $virtualCurrent ${strings['of']} $virtualCount • ${strings['adaptive_original_page_chip']} $_page')
+        : (fa
+            ? '${strings['page']} ${toPersianDigits('$_page')} ${strings['of']} ${toPersianDigits('$_pageCount')}'
+            : '${strings['page']} $_page ${strings['of']} $_pageCount');
+    final canGoPrev = _sessionController.canGoPrevious;
+    final canGoNext = _sessionController.canGoNext;
     final hasVisualFilters =
         settings.invertPdf ||
         settings.highContrastPdf ||
@@ -3828,10 +4006,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 Row(
                   children: [
                     IconButton.filledTonal(
+                      key: const ValueKey('reader_prev_page'),
                       style: IconButton.styleFrom(minimumSize: targetSize),
-                      onPressed: _page > 1
-                          ? () => _jumpToPage(_page - 1)
-                          : null,
+                      onPressed: canGoPrev ? () => _stepReaderPage(-1) : null,
                       tooltip: strings['reader_prev'],
                       icon: const Icon(Icons.navigate_before_rounded, size: 28),
                     ),
@@ -3842,8 +4019,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           avatar: const Icon(Icons.menu_book_rounded, size: 18),
                           label: Text(
                             pageLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: 14.5,
                               color: palette.text,
                               fontWeight: FontWeight.w600,
                             ),
@@ -3854,15 +4033,38 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                     const SizedBox(width: 8),
                     IconButton.filledTonal(
+                      key: const ValueKey('reader_next_page'),
                       style: IconButton.styleFrom(minimumSize: targetSize),
-                      onPressed: _page < _pageCount
-                          ? () => _jumpToPage(_page + 1)
-                          : null,
+                      onPressed: canGoNext ? () => _stepReaderPage(1) : null,
                       tooltip: strings['reader_next'],
                       icon: const Icon(Icons.navigate_next_rounded, size: 28),
                     ),
                   ],
                 ),
+                if (settings.paperMode &&
+                    !_reflow &&
+                    (_paperFreeZoom || _pdfVisualZoomFactor > 1.05)) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            unawaited(_stepFixedPdfViewport(-0.7)),
+                        icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                        label: Text(strings['paper_mode_viewport_prev']),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            unawaited(_stepFixedPdfViewport(0.7)),
+                        icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                        label: Text(strings['paper_mode_viewport_next']),
+                      ),
+                    ],
+                  ),
+                ],
                 SizedBox(height: math.max(8.0, controlGap)),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -3972,6 +4174,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           icon: const Icon(Icons.text_increase_rounded),
                         ),
                         const SizedBox(width: 4),
+                        if (settings.paperMode) ...[
+                          FilterChip(
+                            key: const ValueKey('paper_free_zoom_chip'),
+                            label: Text(
+                              _paperFreeZoom
+                                  ? strings['paper_mode_fit_page']
+                                  : strings['paper_mode_free_zoom'],
+                            ),
+                            selected: _paperFreeZoom,
+                            onSelected: (free) => setState(() {
+                              _paperFreeZoom = free;
+                              _sessionController.sync(paperFreeZoom: free);
+                            }),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
                         IconButton.outlined(
                           key: const ValueKey('pdf_zoom_out_bottom'),
                           onPressed: () => unawaited(_stepPdfVisualZoom(-0.2)),

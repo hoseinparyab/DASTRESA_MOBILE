@@ -663,6 +663,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onChanged: controller.setColorDistinctionMode,
           ),
           _SwitchTile(
+            title: strings['paper_mode'],
+            subtitle: strings['paper_mode_hint'],
+            value: settings.paperMode,
+            onChanged: controller.setPaperMode,
+          ),
+          _SwitchTile(
             title: strings['a11y_focus_mode'],
             value: settings.focusMode,
             onChanged: controller.setFocusMode,
