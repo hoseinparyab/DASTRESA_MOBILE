@@ -533,7 +533,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                   : switch (_shelf) {
                       _LibraryShelf.queue =>
                         fa
-                            ? 'کتابی در صف خواندن نیست؛ با دکمه صف روی هر کتاب آن را اضافه کنید.'
+                            ? 'کتابی در صف خواندن نیست؛ با آیکون صف روی هر کتاب آن را اضافه کنید.'
                             : 'No books in your reading queue yet.',
                       _LibraryShelf.completed =>
                         fa
@@ -574,6 +574,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             final inQueue = progress?.inReadingQueue == true;
             final viewed = progress?.viewedPageCount ?? 0;
             final resumePage = currentPage < 1 ? 1 : currentPage;
+            final docId = progress?.documentId ?? sha256Hex(doc.path);
 
             String n(int v) => fa ? toPersianDigits('$v') : '$v';
 
@@ -626,20 +627,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                                   style: theme.textTheme.bodySmall,
                                 ),
                               ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: isFavorite
-                                ? (fa ? 'حذف از علاقه‌مندی‌ها' : 'Unfavorite')
-                                : (fa ? 'افزودن به علاقه‌مندی‌ها' : 'Favorite'),
-                            onPressed: () => _toggleFavorite(doc, progress, fa),
-                            icon: Icon(
-                              isFavorite
-                                  ? Icons.star_rounded
-                                  : Icons.star_outline_rounded,
-                              color: isFavorite
-                                  ? const Color(0xFFF59E0B)
-                                  : null,
                             ),
                           ),
                           PopupMenuButton<String>(
@@ -755,43 +742,105 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 8,
-                        runSpacing: 6,
+                        runSpacing: 8,
                         alignment: WrapAlignment.spaceBetween,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          TextButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => HighlightsTab(
-                                  initialDocumentId:
-                                      progress?.documentId ??
-                                      sha256Hex(doc.path),
-                                  showBackButton: true,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!completed)
+                                _ShelfToggleIconButton(
+                                  key: ValueKey('library_queue_toggle_$docId'),
+                                  selected: inQueue,
+                                  tooltip: inQueue
+                                      ? (fa
+                                            ? 'حذف از صف خواندن'
+                                            : 'Remove from reading queue')
+                                      : (fa
+                                            ? 'افزودن به صف خواندن'
+                                            : 'Add to reading queue'),
+                                  icon: Icons.playlist_add_rounded,
+                                  selectedIcon:
+                                      Icons.playlist_add_check_rounded,
+                                  onPressed: () =>
+                                      _toggleQueue(doc, progress, fa),
+                                ),
+                              if (!completed) const SizedBox(width: 6),
+                              _ShelfToggleIconButton(
+                                key: ValueKey(
+                                  'library_completed_toggle_$docId',
+                                ),
+                                selected: completed,
+                                tooltip: completed
+                                    ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                    : (fa
+                                          ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                          : 'Mark completed'),
+                                icon: Icons.task_alt_rounded,
+                                selectedIcon: Icons.check_circle_rounded,
+                                onPressed: () =>
+                                    _toggleCompleted(doc, progress, fa),
+                              ),
+                              const SizedBox(width: 6),
+                              _ShelfToggleIconButton(
+                                key: ValueKey('library_favorite_toggle_$docId'),
+                                selected: isFavorite,
+                                selectedColor: const Color(0xFFF59E0B),
+                                tooltip: isFavorite
+                                    ? (fa
+                                          ? 'حذف از علاقه‌مندی‌ها'
+                                          : 'Unfavorite')
+                                    : (fa
+                                          ? 'افزودن به علاقه‌مندی‌ها'
+                                          : 'Favorite'),
+                                icon: Icons.star_outline_rounded,
+                                selectedIcon: Icons.star_rounded,
+                                onPressed: () =>
+                                    _toggleFavorite(doc, progress, fa),
+                              ),
+                            ],
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => HighlightsTab(
+                                      initialDocumentId: docId,
+                                      showBackButton: true,
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.sticky_note_2_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  fa ? 'یادداشت‌های این کتاب' : 'Book notes',
                                 ),
                               ),
-                            ),
-                            icon: const Icon(
-                              Icons.sticky_note_2_outlined,
-                              size: 18,
-                            ),
-                            label: Text(
-                              fa ? 'یادداشت‌های این کتاب' : 'Book notes',
-                            ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _openDocument(
-                              doc.path,
-                              initialPage: resumePage,
-                            ),
-                            icon: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 18,
-                            ),
-                            label: Text(
-                              progress == null && resumePage <= 1
-                                  ? (fa ? 'شروع مطالعه' : 'Start reading')
-                                  : (fa ? 'ادامهٔ مطالعه' : 'Resume reading'),
-                            ),
+                              FilledButton.tonalIcon(
+                                onPressed: () => _openDocument(
+                                  doc.path,
+                                  initialPage: resumePage,
+                                ),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  progress == null && resumePage <= 1
+                                      ? (fa ? 'شروع مطالعه' : 'Start reading')
+                                      : (fa
+                                            ? 'ادامهٔ مطالعه'
+                                            : 'Resume reading'),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -802,6 +851,66 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _ShelfToggleIconButton extends StatelessWidget {
+  const _ShelfToggleIconButton({
+    super.key,
+    required this.selected,
+    required this.tooltip,
+    required this.icon,
+    required this.selectedIcon,
+    required this.onPressed,
+    this.selectedColor,
+  });
+
+  final bool selected;
+  final String tooltip;
+  final IconData icon;
+  final IconData selectedIcon;
+  final VoidCallback onPressed;
+  final Color? selectedColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeFg = selectedColor ?? theme.colorScheme.primary;
+    final activeBg = selectedColor != null
+        ? selectedColor!.withValues(alpha: 0.16)
+        : theme.colorScheme.primaryContainer;
+
+    return Semantics(
+      toggled: selected,
+      button: true,
+      label: tooltip,
+      child: IconButton(
+        tooltip: tooltip,
+        isSelected: selected,
+        onPressed: onPressed,
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        style: IconButton.styleFrom(
+          backgroundColor: selected
+              ? activeBg
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+          foregroundColor: selected
+              ? activeFg
+              : theme.colorScheme.onSurfaceVariant,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: selected
+                  ? activeFg.withValues(alpha: 0.5)
+                  : theme.dividerColor,
+            ),
+          ),
+        ),
+        icon: Icon(icon, size: 20),
+        selectedIcon: Icon(selectedIcon, size: 20),
       ),
     );
   }

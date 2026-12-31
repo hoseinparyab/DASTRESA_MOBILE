@@ -195,4 +195,72 @@ void main() {
       expect(find.text('کتاب در صف'), findsNothing);
     },
   );
+
+  testWidgets(
+    'Library card exposes quick queue toggle button directly on the card',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 1200);
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settingsRepo = SettingsRepository(prefs);
+      final progressRepo = SharedPrefsReadingProgressRepository(prefs);
+      final studyRepo = SharedPrefsStudyAnalyticsRepository(prefs);
+      addTearDown(progressRepo.dispose);
+      addTearDown(studyRepo.dispose);
+
+      final doc = RecentDocument(
+        path: '/tmp/quick_queue.pdf',
+        title: 'کتاب تست صف.pdf',
+        lastPage: 3,
+        lastOpenedAt: DateTime.utc(2026, 12, 31),
+      );
+      final docId = sha256Hex(doc.path);
+      await settingsRepo.save(AppSettings(recentDocuments: [doc]));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            settingsControllerProvider.overrideWith(
+              (_) => SettingsController(settingsRepo),
+            ),
+            readingProgressRepositoryProvider.overrideWithValue(progressRepo),
+            studyAnalyticsRepositoryProvider.overrideWithValue(studyRepo),
+            savedQuoteRepositoryProvider.overrideWithValue(_EmptyQuotesRepo()),
+          ],
+          child: const MaterialApp(
+            locale: Locale('fa'),
+            supportedLocales: [Locale('fa'), Locale('en')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: LibraryTab(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final queueToggle = find.byKey(ValueKey('library_queue_toggle_$docId'));
+      expect(queueToggle, findsOneWidget);
+      await tester.tap(queueToggle);
+      await tester.pumpAndSettle();
+
+      expect(progressRepo.findByPathSync(doc.path)?.inReadingQueue, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('library_shelf_queue')));
+      await tester.pumpAndSettle();
+      expect(find.text('کتاب تست صف'), findsOneWidget);
+
+      await tester.tap(queueToggle);
+      await tester.pumpAndSettle();
+      expect(progressRepo.findByPathSync(doc.path)?.inReadingQueue, isFalse);
+      expect(find.text('کتاب تست صف'), findsNothing);
+    },
+  );
 }
