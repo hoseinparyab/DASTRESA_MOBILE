@@ -100,6 +100,10 @@ void main() {
   testWidgets(
     'Library shelf filters show All, Queue, Completed, and Favorites correctly',
     (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 1200);
+      addTearDown(tester.view.reset);
+
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final settingsRepo = SettingsRepository(prefs);

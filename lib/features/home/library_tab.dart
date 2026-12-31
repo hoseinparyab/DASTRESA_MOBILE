@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
+import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
 import '../search/presentation/pages/global_search_sheet.dart';
@@ -115,6 +116,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     );
     if (choice == null || !choice.remove || !mounted) return;
     await ref.read(settingsControllerProvider.notifier).removeRecent(doc.path);
+    await PdfCoverCache.deleteForPath(doc.path);
     final docId = progress?.documentId ?? sha256Hex(doc.path);
     if (choice.deleteHistory) {
       await ref
@@ -592,20 +594,12 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            width: 44,
-                            height: 50,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: theme.dividerColor),
-                            ),
-                            child: Icon(
-                              completed
-                                  ? Icons.check_circle_outline_rounded
-                                  : Icons.menu_book_outlined,
-                              color: theme.colorScheme.primary,
-                            ),
+                          PdfCoverThumbnail(
+                            path: doc.path,
+                            width: 56,
+                            height: 76,
+                            borderRadius: 10,
+                            completed: completed,
                           ),
                           const SizedBox(width: 12),
                           Expanded(

@@ -16,6 +16,7 @@ import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../magnifier/magnifier_screen.dart';
+import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
 import '../settings/settings_screen.dart';
@@ -711,24 +712,11 @@ class _ContinueReadingCard extends StatelessWidget {
 
                 final info = Row(
                   children: [
-                    Container(
+                    PdfCoverThumbnail(
+                      path: doc.path,
                       width: 68,
-                      height: 80,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.7,
-                          ),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.menu_book_rounded,
-                        size: 34,
-                        color: theme.colorScheme.onSurface,
-                      ),
+                      height: 92,
+                      borderRadius: 12,
                     ),
                     const SizedBox(width: 18),
                     Expanded(
