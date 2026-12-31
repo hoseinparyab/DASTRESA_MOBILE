@@ -83,6 +83,8 @@ final wordMeaningProvider = Provider<WordMeaningProvider>(
 final savedQuoteRepositoryProvider = Provider<SavedQuoteRepository>((ref) {
   final repository = SharedPrefsSavedQuoteRepository(
     ref.watch(sharedPreferencesProvider),
+    progressRepository: ref.watch(readingProgressRepositoryProvider),
+    annotationRepository: ref.watch(annotationRepositoryProvider),
   );
   ref.onDispose(repository.dispose);
   return repository;

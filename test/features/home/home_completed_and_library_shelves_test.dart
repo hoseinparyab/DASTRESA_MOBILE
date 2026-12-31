@@ -31,6 +31,23 @@ class _EmptyQuotesRepo implements SavedQuoteRepository {
   void dispose() {}
 }
 
+class _StaticQuotesRepo implements SavedQuoteRepository {
+  _StaticQuotesRepo(this.entries);
+
+  final List<SavedQuoteEntry> entries;
+
+  @override
+  Stream<void> get changes => const Stream<void>.empty();
+
+  @override
+  Future<List<SavedQuoteEntry>> loadAll({
+    required List<RecentDocument> recentDocuments,
+  }) async => entries;
+
+  @override
+  void dispose() {}
+}
+
 void main() {
   testWidgets(
     'Home hero card guides user to Library when active book is completed',
@@ -261,6 +278,110 @@ void main() {
       await tester.pumpAndSettle();
       expect(progressRepo.findByPathSync(doc.path)?.inReadingQueue, isFalse);
       expect(find.text('کتاب تست صف'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Home focuses on active book without Recent Documents and shows exact quote location',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 1000);
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settingsRepo = SettingsRepository(prefs);
+      final progressRepo = SharedPrefsReadingProgressRepository(prefs);
+      final studyRepo = SharedPrefsStudyAnalyticsRepository(prefs);
+      addTearDown(progressRepo.dispose);
+      addTearDown(studyRepo.dispose);
+
+      final activeDoc = RecentDocument(
+        path: '/tmp/active.pdf',
+        title: 'فلسفه زندگی.pdf',
+        lastPage: 12,
+        lastOpenedAt: DateTime.utc(2026, 12, 31),
+      );
+      final olderDoc = RecentDocument(
+        path: '/tmp/older.pdf',
+        title: 'کتاب قدیمی.pdf',
+        lastPage: 5,
+        lastOpenedAt: DateTime.utc(2026, 12, 20),
+      );
+      await settingsRepo.save(
+        AppSettings(recentDocuments: [activeDoc, olderDoc]),
+      );
+      await progressRepo.save(
+        ReadingProgress(
+          documentId: sha256Hex(activeDoc.path),
+          lastPath: activeDoc.path,
+          lastSourcePage: 12,
+          sourcePageCount: 40,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: DateTime.utc(2026, 12, 31),
+        ),
+      );
+
+      final quotesRepo = _StaticQuotesRepo([
+        SavedQuoteEntry(
+          text: 'این یک جملهٔ نمونه برای هایلایت است.',
+          documentTitle: 'فلسفه زندگی',
+          documentPath: activeDoc.path,
+          documentId: sha256Hex(activeDoc.path),
+          pageNumber: 12,
+          totalPages: 40,
+          badgeColorValue: 0xFFFDE047,
+          kind: 'highlight',
+          targetRects: const [(left: 0.1, top: 0.45, right: 0.9, bottom: 0.50)],
+        ),
+        const SavedQuoteEntry(
+          text: 'گزیده بدون نام معتبر',
+          documentTitle: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+          pageNumber: 3,
+          badgeColorValue: 0xFFBFDBFE,
+          kind: 'note',
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            settingsControllerProvider.overrideWith(
+              (_) => SettingsController(settingsRepo),
+            ),
+            readingProgressRepositoryProvider.overrideWithValue(progressRepo),
+            studyAnalyticsRepositoryProvider.overrideWithValue(studyRepo),
+            savedQuoteRepositoryProvider.overrideWithValue(quotesRepo),
+          ],
+          child: const MaterialApp(
+            locale: Locale('fa'),
+            supportedLocales: [Locale('fa'), Locale('en')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: HomeScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Recent Documents section removed from Home
+      expect(find.text('اسناد اخیر'), findsNothing);
+      expect(find.text('کتاب قدیمی'), findsNothing);
+
+      // Active book progress and remaining pages shown
+      expect(find.text('فلسفه زندگی'), findsWidgets);
+      expect(find.text('۲۸ صفحه باقی‌مانده'), findsOneWidget);
+
+      // Current book highlight shown with exact kind, page, total & region
+      expect(find.text('گزیده‌های این کتاب'), findsOneWidget);
+      expect(find.text('هایلایت'), findsOneWidget);
+      expect(find.text('صفحه ۱۲ از ۴۰ • میانهٔ صفحه'), findsOneWidget);
+      expect(find.text('برو به صفحه'), findsOneWidget);
     },
   );
 }

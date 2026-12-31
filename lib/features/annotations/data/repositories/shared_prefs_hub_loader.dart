@@ -31,6 +31,15 @@ class UnifiedNotesHubService {
     return name.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
   }
 
+  String _titleForPath(String path, List<RecentDocument> recentDocuments) {
+    for (final doc in recentDocuments) {
+      if (doc.path == path) {
+        return _cleanTitle(doc.title);
+      }
+    }
+    return _cleanTitle(path);
+  }
+
   ({String title, String path}) _resolveDocInfo(
     String documentId,
     List<RecentDocument> recentDocuments,
@@ -164,7 +173,7 @@ class UnifiedNotesHubService {
             id: 'ocr:$i:${q.path}:${q.page}',
             kind: HubItemKind.ocrQuote,
             documentId: docId,
-            documentTitle: _cleanTitle(q.path),
+            documentTitle: _titleForPath(q.path, recentDocuments),
             documentPath: q.path,
             sourcePage: q.page,
             originalQuote: trimmed,

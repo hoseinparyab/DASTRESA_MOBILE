@@ -11,6 +11,7 @@ import '../../app/providers.dart';
 import '../../core/contracts/saved_quote_repository.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
+import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
@@ -20,6 +21,7 @@ import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
 import '../settings/settings_screen.dart';
+import 'highlights_tab.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({
@@ -98,21 +100,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<void> _openDocument(String path, {int initialPage = 1}) =>
-      PdfDocumentLauncher.openDocument(
-        context,
-        path: path,
-        initialPage: initialPage,
-        showOpenedBanner: true,
-      );
+  Future<void> _openDocument(
+    String path, {
+    int initialPage = 1,
+    List<Rect>? initialAnchorRects,
+    String? initialAnchorText,
+  }) => PdfDocumentLauncher.openDocument(
+    context,
+    path: path,
+    initialPage: initialPage,
+    initialAnchorRects: initialAnchorRects,
+    initialAnchorText: initialAnchorText,
+    showOpenedBanner: true,
+  );
 
-  Future<void> _removeRecent(RecentDocument document) =>
-      PdfDocumentLauncher.confirmAndRemoveRecent(
-        context,
-        ref,
-        document,
-        showRemovedBanner: true,
-      );
+  void _jumpToQuote(SavedQuoteEntry item) {
+    final path = item.documentPath;
+    if (path == null || path.isEmpty) return;
+    final rects = item.targetRects
+        .map((r) => Rect.fromLTRB(r.left, r.top, r.right, r.bottom))
+        .toList(growable: false);
+    final trimmed = item.text.trim();
+    unawaited(
+      _openDocument(
+        path,
+        initialPage: item.pageNumber < 1 ? 1 : item.pageNumber,
+        initialAnchorRects: rects.isEmpty ? null : rects,
+        initialAnchorText: trimmed.isEmpty ? null : trimmed,
+      ),
+    );
+  }
 
   Future<void> _showProfilePicker() async {
     final strings = context.strings;
@@ -189,12 +206,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             item: item,
                             pageWord: strings['page'],
                             fa: fa,
+                            onJump: item.documentPath?.isNotEmpty == true
+                                ? () {
+                                    Navigator.pop(sheetContext);
+                                    _jumpToQuote(item);
+                                  }
+                                : null,
                             onTap: () {
                               Navigator.pop(sheetContext);
                               showHighlightCardSheet(
                                 context: this.context,
                                 initialText: item.text,
-                                documentTitle: item.documentTitle,
+                                documentTitle: _readableDocTitle(
+                                  item.documentTitle,
+                                  fa,
+                                ),
                                 pageNumber: item.pageNumber,
                               );
                             },
@@ -231,10 +257,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final heroProgress = heroDoc != null
         ? progressRepo.findByPathSync(heroDoc.path)
         : null;
-    final listDocs = recent.length > 1 ? recent.sublist(1) : recent;
-    final previewHighlights = highlights.length > 2
-        ? highlights.sublist(0, 2)
+    final heroDocId = heroDoc != null
+        ? (heroProgress?.documentId ?? sha256Hex(heroDoc.path))
+        : null;
+    final currentBookHighlights = heroDoc == null
+        ? const <SavedQuoteEntry>[]
+        : highlights
+              .where((item) {
+                if (item.documentPath != null &&
+                    item.documentPath == heroDoc.path) {
+                  return true;
+                }
+                if (heroDocId != null && item.documentId == heroDocId) {
+                  return true;
+                }
+                return false;
+              })
+              .toList(growable: false);
+    final showingCurrentBookHighlights = currentBookHighlights.isNotEmpty;
+    final displayHighlights = showingCurrentBookHighlights
+        ? currentBookHighlights
         : highlights;
+    final previewHighlights = displayHighlights.length > 3
+        ? displayHighlights.sublist(0, 3)
+        : displayHighlights;
     final baseProfile = AccessibilityProfile.byId(settings.profileId);
     final profileLabel = settings.combinedProfileIds.isEmpty
         ? baseProfile.shortLabel(fa)
@@ -245,7 +291,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
           children: [
-            // Top header: "کتابخانه من" + Profile dropdown + "+ باز کردن PDF"
+            // Top header: focused "خانه" title + Profile dropdown + "+ باز کردن PDF"
             LayoutBuilder(
               builder: (context, constraints) {
                 final textScale = MediaQuery.textScalerOf(context).scale(1);
@@ -270,7 +316,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           Semantics(
                             header: true,
                             child: Text(
-                              strings['home_my_library'],
+                              fa ? 'خانه' : 'Home',
+                              key: const ValueKey('home_header_title'),
                               style: theme.textTheme.headlineMedium?.copyWith(
                                 fontWeight: FontWeight.w800,
                               ),
@@ -382,7 +429,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 22),
 
-            // Hero "Continue Reading" card (guides to Library when finished)
+            // Hero "Continue Reading" card focused on the active book
             _ContinueReadingCard(
               document: heroDoc,
               progress: heroProgress,
@@ -398,44 +445,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       initialPage: heroDoc.lastPage,
                     ),
               onOpenLibrary: widget.onOpenLibrary ?? _openPdf,
+              onOpenBookNotes: heroDocId == null
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => HighlightsTab(
+                          initialDocumentId: heroDocId,
+                          showBackButton: true,
+                        ),
+                      ),
+                    ),
             ),
             const SizedBox(height: 28),
 
-            // "اسناد اخیر" minimalist list
-            Text(
-              strings['home_recent'],
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (listDocs.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  strings['home_no_recent'],
-                  style: theme.textTheme.bodySmall,
-                ),
-              )
-            else
-              Column(
-                children: [
-                  for (var i = 0; i < listDocs.length; i++) ...[
-                    _RecentListRow(
-                      document: listDocs[i],
-                      onTap: () => _openDocument(
-                        listDocs[i].path,
-                        initialPage: listDocs[i].lastPage,
-                      ),
-                      onLongPress: () => _removeRecent(listDocs[i]),
-                    ),
-                    Divider(height: 1, color: theme.dividerColor),
-                  ],
-                ],
-              ),
-            const SizedBox(height: 30),
-
-            // "گزیده‌های من" section
+            // "گزیده‌های این کتاب" / "گزیده‌های من" section with exact source info
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -443,7 +466,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               runSpacing: 4,
               children: [
                 Text(
-                  strings['home_my_highlights'],
+                  showingCurrentBookHighlights
+                      ? (fa ? 'گزیده‌های این کتاب' : 'Current book highlights')
+                      : strings['home_my_highlights'],
                   style: theme.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -494,10 +519,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   item: item,
                   pageWord: strings['page'],
                   fa: fa,
+                  onJump: item.documentPath?.isNotEmpty == true
+                      ? () => _jumpToQuote(item)
+                      : null,
                   onTap: () => showHighlightCardSheet(
                     context: context,
                     initialText: item.text,
-                    documentTitle: item.documentTitle,
+                    documentTitle: _readableDocTitle(item.documentTitle, fa),
                     pageNumber: item.pageNumber,
                   ),
                 ),
@@ -546,6 +574,7 @@ class _ContinueReadingCard extends StatelessWidget {
     required this.fa,
     required this.onResume,
     required this.onOpenLibrary,
+    this.onOpenBookNotes,
   });
 
   final RecentDocument? document;
@@ -557,6 +586,7 @@ class _ContinueReadingCard extends StatelessWidget {
   final bool fa;
   final VoidCallback onResume;
   final VoidCallback onOpenLibrary;
+  final VoidCallback? onOpenBookNotes;
 
   @override
   Widget build(BuildContext context) {
@@ -739,7 +769,7 @@ class _ContinueReadingCard extends StatelessWidget {
                             ),
                           ),
                           if (totalPages != null) ...[
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(999),
                               child: LinearProgressIndicator(
@@ -749,6 +779,31 @@ class _ContinueReadingCard extends StatelessWidget {
                                 color: theme.colorScheme.primary,
                               ),
                             ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 2,
+                              children: [
+                                if (progress!.remainingAfterCurrent != null)
+                                  Text(
+                                    fa
+                                        ? '${toPersianDigits('${progress!.remainingAfterCurrent}')} صفحه باقی‌مانده'
+                                        : '${progress!.remainingAfterCurrent} pages left',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                Text(
+                                  fa
+                                      ? '${toPersianDigits('${progress!.positionPercent.round()}')}٪ مطالعه شده'
+                                      : '${progress!.positionPercent.round()}% read',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ],
                       ),
@@ -756,23 +811,41 @@ class _ContinueReadingCard extends StatelessWidget {
                   ],
                 );
 
-                final cta = FilledButton(
-                  onPressed: onResume,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.colorScheme.primary,
-                    foregroundColor: theme.colorScheme.onPrimary,
-                    minimumSize: const Size(168, 52),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                final cta = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: onResume,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: theme.colorScheme.primary,
+                        foregroundColor: theme.colorScheme.onPrimary,
+                        minimumSize: const Size(168, 52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(
+                        resumeLabel,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    resumeLabel,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+                    if (onOpenBookNotes != null) ...[
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        onPressed: onOpenBookNotes,
+                        icon: const Icon(
+                          Icons.sticky_note_2_outlined,
+                          size: 18,
+                        ),
+                        label: Text(fa ? 'یادداشت‌های این کتاب' : 'Book notes'),
+                      ),
+                    ],
+                  ],
                 );
 
                 if (!isWide) {
@@ -794,7 +867,7 @@ class _ContinueReadingCard extends StatelessWidget {
                           color: theme.dividerColor,
                         ),
                       ),
-                      Center(child: cta),
+                      SizedBox(width: 184, child: Center(child: cta)),
                     ],
                   ),
                 );
@@ -804,52 +877,14 @@ class _ContinueReadingCard extends StatelessWidget {
   }
 }
 
-class _RecentListRow extends StatelessWidget {
-  const _RecentListRow({
-    required this.document,
-    required this.onTap,
-    required this.onLongPress,
-  });
+final RegExp _rawHexHashPattern = RegExp(r'^[a-fA-F0-9]{24,}$');
 
-  final RecentDocument document;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final title = document.title.replaceAll(
-      RegExp(r'\.pdf$', caseSensitive: false),
-      '',
-    );
-    return InkWell(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Icon(
-              Icons.menu_book_outlined,
-              size: 24,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-      ),
-    );
+String _readableDocTitle(String raw, bool fa) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || _rawHexHashPattern.hasMatch(trimmed)) {
+    return fa ? 'سند ذخیره‌شده' : 'Saved document';
   }
+  return trimmed;
 }
 
 class _HighlightCard extends StatelessWidget {
@@ -858,19 +893,48 @@ class _HighlightCard extends StatelessWidget {
     required this.pageWord,
     required this.fa,
     required this.onTap,
+    this.onJump,
   });
 
   final SavedQuoteEntry item;
   final String pageWord;
   final bool fa;
   final VoidCallback onTap;
+  final VoidCallback? onJump;
+
+  String _kindLabel() => switch (item.kind) {
+    'ocrQuote' => fa ? 'نقل‌قول تصویر' : 'OCR quote',
+    'note' => fa ? 'یادداشت' : 'Note',
+    'bookmark' => fa ? 'نشانک' : 'Bookmark',
+    _ => fa ? 'هایلایت' : 'Highlight',
+  };
+
+  IconData _kindIcon() => switch (item.kind) {
+    'ocrQuote' => Icons.crop_free_rounded,
+    'note' => Icons.sticky_note_2_outlined,
+    'bookmark' => Icons.bookmark_rounded,
+    _ => Icons.format_quote_rounded,
+  };
+
+  String? _regionLabel() => switch (item.pageRegionKey) {
+    'top' => fa ? 'بالای صفحه' : 'Top of page',
+    'middle' => fa ? 'میانهٔ صفحه' : 'Middle of page',
+    'bottom' => fa ? 'پایین صفحه' : 'Bottom of page',
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pageNum = fa
-        ? toPersianDigits('${item.pageNumber}')
-        : '${item.pageNumber}';
+    String n(int v) => fa ? toPersianDigits('$v') : '$v';
+    final pageText =
+        item.totalPages != null && item.totalPages! >= item.pageNumber
+        ? (fa
+              ? '$pageWord ${n(item.pageNumber)} از ${n(item.totalPages!)}'
+              : '$pageWord ${item.pageNumber} of ${item.totalPages!}')
+        : '$pageWord ${n(item.pageNumber)}';
+    final region = _regionLabel();
+    final docTitle = _readableDocTitle(item.documentTitle, fa);
     final badgeColor = Color(item.badgeColorValue);
     final softBg = Color.lerp(badgeColor, Colors.white, 0.25) ?? badgeColor;
 
@@ -881,21 +945,22 @@ class _HighlightCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: theme.dividerColor, width: 1.1),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 5,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
                         color: softBg,
@@ -903,34 +968,114 @@ class _HighlightCard extends StatelessWidget {
                       ),
                       child: Text(
                         item.text,
-                        maxLines: 2,
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Vazirmatn',
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF0F172A),
                           height: 1.5,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${item.documentTitle}  •  $pageWord $pageNum',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: fa ? 'کارت نقل‌قول و اشتراک' : 'Share quote card',
+                    onPressed: onTap,
+                    icon: Icon(
+                      Icons.share_outlined,
+                      size: 20,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 14),
-              Icon(
-                Icons.bookmark_border_rounded,
-                size: 26,
-                color: theme.colorScheme.onSurfaceVariant,
+              if (item.noteText != null &&
+                  item.noteText!.isNotEmpty &&
+                  item.noteText != item.text) ...[
+                const SizedBox(height: 8),
+                Text(
+                  item.noteText!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer.withValues(
+                            alpha: 0.7,
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _kindIcon(),
+                              size: 13,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _kindLabel(),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        docTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      Text(
+                        region != null ? '$pageText • $region' : pageText,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (onJump != null)
+                    TextButton.icon(
+                      onPressed: onJump,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: Text(fa ? 'برو به صفحه' : 'Go to page'),
+                    ),
+                ],
               ),
             ],
           ),

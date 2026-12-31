@@ -68,69 +68,73 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('stacks header actions cleanly on narrow phones and large text',
-        (tester) async {
-      await _pumpShell(
-        tester,
-        size: const Size(320, 720),
-        textScale: 1.5,
-      );
+    testWidgets(
+      'stacks header actions cleanly on narrow phones and large text',
+      (tester) async {
+        await _pumpShell(tester, size: const Size(320, 720), textScale: 1.5);
 
-      expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.text('کتابخانه من'), findsOneWidget);
-      expect(find.text('باز کردن PDF'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(find.byKey(const ValueKey('home_header_title')), findsOneWidget);
+        expect(find.text('باز کردن PDF'), findsOneWidget);
+        expect(tester.takeException(), isNull);
 
-      await tester.tap(find.byIcon(Icons.menu_rounded).first);
-      await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.menu_rounded).first);
+        await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationDrawer), findsOneWidget);
-      expect(find.text('ذره‌بین متن'), findsOneWidget);
-      final drawerScrollable = find
-          .descendant(
-            of: find.byType(NavigationDrawer),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'),
-        120,
-        scrollable: drawerScrollable,
-      );
-      expect(find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.byType(NavigationDrawer), findsOneWidget);
+        expect(find.text('ذره‌بین متن'), findsOneWidget);
+        final drawerScrollable = find
+            .descendant(
+              of: find.byType(NavigationDrawer),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'),
+          120,
+          scrollable: drawerScrollable,
+        );
+        expect(find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('shows persistent sidebar and AdaptiveContent on medium windows',
-        (tester) async {
-      await _pumpShell(tester, size: const Size(700, 900));
+    testWidgets(
+      'shows persistent sidebar and AdaptiveContent on medium windows',
+      (tester) async {
+        await _pumpShell(tester, size: const Size(700, 900));
 
-      expect(find.byType(NavigationBar), findsNothing);
-      expect(find.byType(AdaptiveContent), findsOneWidget);
-      expect(find.text('خانه'), findsOneWidget);
-      expect(find.text('کتابخانه'), findsOneWidget);
-      expect(find.text('گزیده‌ها'), findsOneWidget);
-      expect(find.text('تنظیمات'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.byType(AdaptiveContent), findsOneWidget);
+        expect(find.text('خانه'), findsNWidgets(2));
+        expect(find.byKey(const ValueKey('home_header_title')), findsOneWidget);
+        expect(find.text('کتابخانه'), findsOneWidget);
+        expect(find.text('گزیده‌ها'), findsOneWidget);
+        expect(find.text('تنظیمات'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('opens modal NavigationDrawer from sidebar on expanded windows',
-        (tester) async {
-      await _pumpShell(tester, size: const Size(1000, 900));
+    testWidgets(
+      'opens modal NavigationDrawer from sidebar on expanded windows',
+      (tester) async {
+        await _pumpShell(tester, size: const Size(1000, 900));
 
-      expect(find.byType(NavigationBar), findsNothing);
-      expect(find.byType(AdaptiveContent), findsOneWidget);
-      expect(find.byType(NavigationDrawer), findsNothing);
+        expect(find.byType(NavigationBar), findsNothing);
+        expect(find.byType(AdaptiveContent), findsOneWidget);
+        expect(find.byType(NavigationDrawer), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.menu_rounded).first);
-      await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.menu_rounded).first);
+        await tester.pumpAndSettle();
 
-      expect(find.byType(NavigationDrawer), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(find.byType(NavigationDrawer), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-    testWidgets('centers and caps content width on ultra-wide windows',
-        (tester) async {
+    testWidgets('centers and caps content width on ultra-wide windows', (
+      tester,
+    ) async {
       await _pumpShell(tester, size: const Size(1900, 1000));
 
       expect(find.byType(AdaptiveContent), findsOneWidget);
@@ -141,8 +145,9 @@ void main() {
   });
 
   group('ReflowView', () {
-    testWidgets('caps and centers reading width on wide windows',
-        (tester) async {
+    testWidgets('caps and centers reading width on wide windows', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1400, 900);
       addTearDown(tester.view.reset);
@@ -151,7 +156,8 @@ void main() {
         _localizedApp(
           Scaffold(
             body: ReflowView(
-              text: 'متن آزمایشی برای بررسی عرض خطوط در حالت مطالعه متمرکز. '
+              text:
+                  'متن آزمایشی برای بررسی عرض خطوط در حالت مطالعه متمرکز. '
                   'این پاراگراف باید در پنجره‌های عریض بیش از حد کشیده نشود.',
               settings: const AppSettings(),
               palette: ReaderPalette.of(ReaderThemeId.dark),
