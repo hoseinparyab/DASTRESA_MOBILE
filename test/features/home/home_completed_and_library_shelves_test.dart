@@ -206,6 +206,9 @@ void main() {
       expect(find.text('کتاب تمام‌شده'), findsOneWidget);
       expect(find.text('کتاب در صف'), findsNothing);
 
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('library_shelf_favorites')),
+      );
       await tester.tap(find.byKey(const ValueKey('library_shelf_favorites')));
       await tester.pumpAndSettle();
       expect(find.text('کتاب تمام‌شده'), findsOneWidget);
@@ -382,6 +385,123 @@ void main() {
       expect(find.text('هایلایت'), findsOneWidget);
       expect(find.text('صفحه ۱۲ از ۴۰ • میانهٔ صفحه'), findsOneWidget);
       expect(find.text('برو به صفحه'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Home suggests queued next book at 100% and switches highlights when active book changes',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 1000);
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settingsRepo = SettingsRepository(prefs);
+      final progressRepo = SharedPrefsReadingProgressRepository(prefs);
+      final studyRepo = SharedPrefsStudyAnalyticsRepository(prefs);
+      addTearDown(progressRepo.dispose);
+      addTearDown(studyRepo.dispose);
+
+      final bookA = RecentDocument(
+        path: '/tmp/bookA.pdf',
+        title: 'کتاب تمام‌صد.pdf',
+        lastPage: 20,
+        lastOpenedAt: DateTime.utc(2026, 12, 31),
+      );
+      final bookB = RecentDocument(
+        path: '/tmp/bookB.pdf',
+        title: 'کتاب جدید صف.pdf',
+        lastPage: 1,
+        lastOpenedAt: DateTime.utc(2026, 12, 25),
+      );
+      await settingsRepo.save(AppSettings(recentDocuments: [bookA, bookB]));
+      final settingsController = SettingsController(settingsRepo);
+      await progressRepo.save(
+        ReadingProgress(
+          documentId: sha256Hex(bookA.path),
+          lastPath: bookA.path,
+          lastSourcePage: 20,
+          sourcePageCount: 20, // 100% without explicit ReadingStatus.completed
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: DateTime.utc(2026, 12, 31),
+        ),
+      );
+      await progressRepo.save(
+        ReadingProgress(
+          documentId: sha256Hex(bookB.path),
+          lastPath: bookB.path,
+          lastSourcePage: 1,
+          sourcePageCount: 100,
+          inReadingQueue: true,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: DateTime.utc(2026, 12, 25),
+        ),
+      );
+
+      final quotesRepo = _StaticQuotesRepo([
+        SavedQuoteEntry(
+          text: 'نکتهٔ کتاب اول',
+          documentTitle: 'کتاب تمام‌صد',
+          documentPath: bookA.path,
+          documentId: sha256Hex(bookA.path),
+          pageNumber: 10,
+          totalPages: 20,
+          badgeColorValue: 0xFFFDE047,
+          kind: 'highlight',
+        ),
+      ]);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            settingsRepositoryProvider.overrideWithValue(settingsRepo),
+            settingsControllerProvider.overrideWith((_) => settingsController),
+            readingProgressRepositoryProvider.overrideWithValue(progressRepo),
+            studyAnalyticsRepositoryProvider.overrideWithValue(studyRepo),
+            savedQuoteRepositoryProvider.overrideWithValue(quotesRepo),
+          ],
+          child: const MaterialApp(
+            locale: Locale('fa'),
+            supportedLocales: [Locale('fa'), Locale('en')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: HomeScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // At 100% progress, Home celebrates completion and suggests queued Book B
+      expect(find.text('مطالعه «کتاب تمام‌صد» تمام شد!'), findsOneWidget);
+      expect(find.text('پیشنهاد بعدی از صف خواندن'), findsOneWidget);
+      expect(find.text('کتاب جدید صف'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home_start_next_book')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('home_mark_completed')), findsOneWidget);
+      expect(find.text('نکتهٔ کتاب اول'), findsOneWidget);
+
+      // Selecting Book B makes it the active book; Book A's quotes MUST NOT
+      // leak into Book B's highlights section.
+      await settingsController.rememberDocument(
+        path: bookB.path,
+        title: bookB.title,
+        page: 1,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('کتاب جدید صف'), findsOneWidget);
+      expect(find.text('نکتهٔ کتاب اول'), findsNothing);
+      expect(
+        find.textContaining('هنوز گزیده‌ای برای «کتاب جدید صف» ثبت نکرده‌اید'),
+        findsOneWidget,
+      );
     },
   );
 }

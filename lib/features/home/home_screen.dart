@@ -235,6 +235,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _markActiveBookCompleted(
+    RecentDocument doc,
+    ReadingProgress progress,
+    bool fa,
+  ) async {
+    final repo = ref.read(readingProgressRepositoryProvider);
+    final next = progress.markCompleted(DateTime.now().toUtc());
+    await repo.save(next);
+    if (!mounted) return;
+    _showMessage(
+      fa
+          ? 'کتاب «${_cleanBookTitle(doc.title)}» در قفسهٔ خوانده‌شده ثبت شد.'
+          : 'Marked "${_cleanBookTitle(doc.title)}" as completed.',
+    );
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -260,8 +276,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final heroDocId = heroDoc != null
         ? (heroProgress?.documentId ?? sha256Hex(heroDoc.path))
         : null;
+
+    bool isFinished(ReadingProgress? p) {
+      if (p == null) return false;
+      return p.status == ReadingStatus.completed ||
+          (p.hasKnownPageCount && p.remainingAfterCurrent == 0);
+    }
+
+    final heroFinished = isFinished(heroProgress);
+
+    // Pick next unfinished book when active book is completed or at 100%,
+    // preferring the user's Reading Queue shelf first.
+    RecentDocument? nextSuggestedDoc;
+    ReadingProgress? nextSuggestedProgress;
+    var nextFromQueue = false;
+    if (heroDoc != null && heroFinished) {
+      for (final d in recent) {
+        if (d.path == heroDoc.path) continue;
+        final p = progressRepo.findByPathSync(d.path);
+        if (p?.inReadingQueue == true && !isFinished(p)) {
+          nextSuggestedDoc = d;
+          nextSuggestedProgress = p;
+          nextFromQueue = true;
+          break;
+        }
+      }
+      if (nextSuggestedDoc == null) {
+        for (final d in recent) {
+          if (d.path == heroDoc.path) continue;
+          final p = progressRepo.findByPathSync(d.path);
+          if (!isFinished(p)) {
+            nextSuggestedDoc = d;
+            nextSuggestedProgress = p;
+            break;
+          }
+        }
+      }
+    }
+
+    // Strictly scope Home highlights to the currently active book so switching
+    // books immediately replaces the quotes/notes shown on Home.
     final currentBookHighlights = heroDoc == null
-        ? const <SavedQuoteEntry>[]
+        ? highlights
         : highlights
               .where((item) {
                 if (item.documentPath != null &&
@@ -274,13 +330,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 return false;
               })
               .toList(growable: false);
-    final showingCurrentBookHighlights = currentBookHighlights.isNotEmpty;
-    final displayHighlights = showingCurrentBookHighlights
-        ? currentBookHighlights
-        : highlights;
-    final previewHighlights = displayHighlights.length > 3
-        ? displayHighlights.sublist(0, 3)
-        : displayHighlights;
+    final previewHighlights = currentBookHighlights.length > 3
+        ? currentBookHighlights.sublist(0, 3)
+        : currentBookHighlights;
+    final heroTitle = heroDoc != null ? _cleanBookTitle(heroDoc.title) : null;
     final baseProfile = AccessibilityProfile.byId(settings.profileId);
     final profileLabel = settings.combinedProfileIds.isEmpty
         ? baseProfile.shortLabel(fa)
@@ -433,6 +486,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _ContinueReadingCard(
               document: heroDoc,
               progress: heroProgress,
+              suggestedNext: nextSuggestedDoc,
+              suggestedNextProgress: nextSuggestedProgress,
+              suggestedFromQueue: nextFromQueue,
               pageWord: strings['page'],
               resumeLabel: strings['home_resume'],
               openFirstLabel: strings['home_open_first_pdf'],
@@ -444,6 +500,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       heroDoc.path,
                       initialPage: heroDoc.lastPage,
                     ),
+              onOpenSuggestedNext: nextSuggestedDoc == null
+                  ? null
+                  : () => _openDocument(
+                      nextSuggestedDoc!.path,
+                      initialPage:
+                          nextSuggestedProgress?.safeCurrentPage ??
+                          nextSuggestedDoc.lastPage,
+                    ),
+              onMarkCompleted:
+                  heroDoc != null &&
+                      heroProgress != null &&
+                      heroFinished &&
+                      heroProgress.status != ReadingStatus.completed
+                  ? () => _markActiveBookCompleted(heroDoc, heroProgress, fa)
+                  : null,
               onOpenLibrary: widget.onOpenLibrary ?? _openPdf,
               onOpenBookNotes: heroDocId == null
                   ? null
@@ -466,7 +537,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               runSpacing: 4,
               children: [
                 Text(
-                  showingCurrentBookHighlights
+                  heroDoc != null
                       ? (fa ? 'گزیده‌های این کتاب' : 'Current book highlights')
                       : strings['home_my_highlights'],
                   style: theme.textTheme.headlineSmall?.copyWith(
@@ -503,7 +574,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        strings['home_no_highlights'],
+                        heroTitle != null
+                            ? (fa
+                                  ? 'هنوز گزیده‌ای برای «$heroTitle» ثبت نکرده‌اید. در کتاب متن را انتخاب کنید یا هایلایت بزنید تا همین‌جا نمایش داده شود.'
+                                  : 'No highlights saved for "$heroTitle" yet. Select or highlight text inside it to see them here.')
+                            : strings['home_no_highlights'],
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           height: 1.6,
@@ -563,6 +638,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+String _cleanBookTitle(String raw) =>
+    raw.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+
 class _ContinueReadingCard extends StatelessWidget {
   const _ContinueReadingCard({
     required this.document,
@@ -574,11 +652,19 @@ class _ContinueReadingCard extends StatelessWidget {
     required this.fa,
     required this.onResume,
     required this.onOpenLibrary,
+    this.suggestedNext,
+    this.suggestedNextProgress,
+    this.suggestedFromQueue = false,
+    this.onOpenSuggestedNext,
+    this.onMarkCompleted,
     this.onOpenBookNotes,
   });
 
   final RecentDocument? document;
   final ReadingProgress? progress;
+  final RecentDocument? suggestedNext;
+  final ReadingProgress? suggestedNextProgress;
+  final bool suggestedFromQueue;
   final String pageWord;
   final String resumeLabel;
   final String openFirstLabel;
@@ -586,13 +672,20 @@ class _ContinueReadingCard extends StatelessWidget {
   final bool fa;
   final VoidCallback onResume;
   final VoidCallback onOpenLibrary;
+  final VoidCallback? onOpenSuggestedNext;
+  final VoidCallback? onMarkCompleted;
   final VoidCallback? onOpenBookNotes;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final doc = document;
-    final isCompleted = progress?.status == ReadingStatus.completed;
+    final isMarkedCompleted = progress?.status == ReadingStatus.completed;
+    final isAtHundredPercent =
+        progress != null &&
+        progress!.hasKnownPageCount &&
+        progress!.remainingAfterCurrent == 0;
+    final isCompleted = isMarkedCompleted || isAtHundredPercent;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -623,71 +716,195 @@ class _ContinueReadingCard extends StatelessWidget {
           : isCompleted
           ? LayoutBuilder(
               builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 500;
-                final title = doc.title.replaceAll(
-                  RegExp(r'\.pdf$', caseSensitive: false),
-                  '',
-                );
-                final info = Row(
+                final isWide = constraints.maxWidth >= 560;
+                final title = _cleanBookTitle(doc.title);
+                final nextDoc = suggestedNext;
+                final nextTitle = nextDoc != null
+                    ? _cleanBookTitle(nextDoc.title)
+                    : null;
+                final nextPage =
+                    suggestedNextProgress?.safeCurrentPage ??
+                    nextDoc?.lastPage ??
+                    1;
+                final nextTotal =
+                    suggestedNextProgress?.hasKnownPageCount == true
+                    ? suggestedNextProgress!.sourcePageCount!
+                    : null;
+
+                final info = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 64,
-                      height: 74,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(
-                        Icons.task_alt_rounded,
-                        size: 36,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            fa
-                                ? 'مطالعه «$title» تمام شد!'
-                                : 'You finished "$title"!',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w800,
-                            ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 60,
+                          height: 68,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(14),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            fa
-                                ? 'برای انتخاب کتاب جدید یا دیدن صف خواندن، به کتابخانه سر بزنید.'
-                                : 'Visit the library to pick a new book or check your reading queue.',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                              height: 1.5,
-                            ),
+                          child: Icon(
+                            Icons.task_alt_rounded,
+                            size: 34,
+                            color: theme.colorScheme.primary,
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                fa
+                                    ? 'مطالعه «$title» تمام شد!'
+                                    : 'You finished "$title"!',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                nextDoc != null
+                                    ? (fa
+                                          ? '۱۰۰٪ مطالعه شده — کتاب بعدی آماده است یا از کتابخانه کتاب تازه‌ای انتخاب کنید.'
+                                          : '100% read — start your next book or browse the library.')
+                                    : (fa
+                                          ? 'برای انتخاب کتاب جدید یا دیدن صف خواندن، به کتابخانه سر بزنید.'
+                                          : 'Visit the library to pick a new book or check your reading queue.'),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
+                    if (nextDoc != null && nextTitle != null) ...[
+                      const SizedBox(height: 14),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: onOpenSuggestedNext,
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: theme.dividerColor),
+                          ),
+                          child: Row(
+                            children: [
+                              PdfCoverThumbnail(
+                                path: nextDoc.path,
+                                width: 42,
+                                height: 56,
+                                borderRadius: 8,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      suggestedFromQueue
+                                          ? (fa
+                                                ? 'پیشنهاد بعدی از صف خواندن'
+                                                : 'Up next in your queue')
+                                          : (fa
+                                                ? 'پیشنهاد کتاب بعدی'
+                                                : 'Suggested next book'),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      nextTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    Text(
+                                      nextTotal != null
+                                          ? (fa
+                                                ? '$pageWord ${toPersianDigits('$nextPage')} از ${toPersianDigits('$nextTotal')}'
+                                                : '$pageWord $nextPage of $nextTotal')
+                                          : (fa
+                                                ? '$pageWord ${toPersianDigits('$nextPage')}'
+                                                : '$pageWord $nextPage'),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 );
 
-                final actions = Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
+                final actions = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    FilledButton.icon(
-                      key: const ValueKey('home_completed_open_library'),
-                      onPressed: onOpenLibrary,
-                      icon: const Icon(Icons.menu_book_rounded),
-                      label: Text(fa ? 'رفتن به کتابخانه' : 'Go to library'),
-                    ),
-                    TextButton(
-                      onPressed: onResume,
-                      child: Text(fa ? 'بازخوانی' : 'Read again'),
+                    if (nextDoc != null && onOpenSuggestedNext != null) ...[
+                      FilledButton.icon(
+                        key: const ValueKey('home_start_next_book'),
+                        onPressed: onOpenSuggestedNext,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: Text(fa ? 'شروع کتاب بعدی' : 'Start next book'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const ValueKey('home_completed_open_library'),
+                        onPressed: onOpenLibrary,
+                        icon: const Icon(Icons.menu_book_rounded),
+                        label: Text(fa ? 'رفتن به کتابخانه' : 'Go to library'),
+                      ),
+                    ] else
+                      FilledButton.icon(
+                        key: const ValueKey('home_completed_open_library'),
+                        onPressed: onOpenLibrary,
+                        icon: const Icon(Icons.menu_book_rounded),
+                        label: Text(fa ? 'رفتن به کتابخانه' : 'Go to library'),
+                      ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 4,
+                      children: [
+                        if (onMarkCompleted != null)
+                          TextButton(
+                            key: const ValueKey('home_mark_completed'),
+                            onPressed: onMarkCompleted,
+                            child: Text(
+                              fa ? 'ثبت خوانده‌شده' : 'Mark completed',
+                            ),
+                          ),
+                        TextButton(
+                          onPressed: onResume,
+                          child: Text(fa ? 'بازخوانی' : 'Read again'),
+                        ),
+                      ],
                     ),
                   ],
                 );
@@ -711,7 +928,7 @@ class _ContinueReadingCard extends StatelessWidget {
                           color: theme.dividerColor,
                         ),
                       ),
-                      Center(child: actions),
+                      SizedBox(width: 196, child: Center(child: actions)),
                     ],
                   ),
                 );
