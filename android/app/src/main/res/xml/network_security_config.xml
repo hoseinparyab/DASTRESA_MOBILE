@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Declarative TLS policy for Dastresa Mobile:
+  - Disallows cleartext HTTP traffic for every network stack.
+  - Trusts only system certificate authorities (no user-installed CAs).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

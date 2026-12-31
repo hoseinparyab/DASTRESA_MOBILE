@@ -24,7 +24,14 @@ import '../../core/settings/accessibility_resolver.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../accessibility/preset_selector_sheet.dart';
+import '../annotations/data/mappers/adaptive_annotation_mapper.dart';
+import '../annotations/domain/entities/document_anchor.dart';
+import '../annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../dictionary/word_meaning_overlay.dart';
+import '../reading_progress/domain/entities/reading_progress.dart';
+import '../study_analytics/domain/entities/study_models.dart';
+import '../study_analytics/domain/services/study_session_tracker.dart';
+import '../study_analytics/presentation/widgets/focus_session_bar.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../settings/settings_screen.dart';
 import '../summary/summary_sheet.dart';
@@ -76,6 +83,7 @@ enum _ReaderMenuAction {
   resetView,
   summarize,
   summarizeRest,
+  focusSession,
   focusMode,
 }
 
@@ -97,7 +105,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   PdfDocument? _document;
   PdfDocumentRefDirect? _documentRef;
   late final SpeechEngine _speechEngine;
+  late final StudySessionTracker _studyTracker;
   StreamSubscription<SpeechState>? _speechSubscription;
+  StreamSubscription<StudyTrackerSnapshot>? _studySubscription;
+  StudyTrackerSnapshot _studySnapshot = const StudyTrackerSnapshot();
+  bool _hasStartedStudyForDoc = false;
   Timer? _saveTimer;
   Timer? _inspectTimer;
   Timer? _hintDismissTimer;
@@ -757,10 +769,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final idx = pageText.isEmpty ? -1 : pageText.indexOf(trimmed);
     final sourceStart = idx >= 0 ? idx : 0;
     final sourceEnd = sourceStart + trimmed.length;
-    final annotation = AdaptiveAnnotation(
-      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.note),
-      kind: AdaptiveAnnotationKind.note,
-      anchor: AdaptiveAnchor(
+    final annotation = DocumentAnnotation(
+      id: createDocumentAnnotationId(AnnotationKind.note),
+      kind: AnnotationKind.note,
+      anchor: DocumentAnchor(
         blockId: 'pdf-page-$page',
         blockOffset: 0,
         sourcePage: page,
@@ -772,7 +784,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       note: note.trim(),
     );
     try {
-      await AdaptiveAnnotationStore.save(documentId, annotation);
+      await ref
+          .read(annotationRepositoryProvider)
+          .save(documentId, annotation);
       if (mounted) _showMessage(strings['adaptive_note_saved']);
     } catch (_) {
       if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
@@ -1256,13 +1270,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     WidgetsBinding.instance.addObserver(this);
     _updateMemoryBudgetForDisplay();
     _page = widget.initialPage < 1 ? 1 : widget.initialPage;
+    _sessionController.sync(
+      currentSourcePage: _page,
+      isPaperMode: ref.read(settingsControllerProvider).paperMode,
+    );
     _pdfController.addListener(_handleViewerPageChanged);
 
     _speechEngine = ref.read(speechEngineProvider);
     _speech = _speechEngine.state;
     _speechSubscription = _speechEngine.states.listen(_handleSpeechState);
 
+    _studyTracker = ref.read(studyTrackerProvider);
+    _studySnapshot = _studyTracker.snapshot;
+    _studySubscription = _studyTracker.snapshots.listen((snap) {
+      if (mounted) setState(() => _studySnapshot = snap);
+    });
+
     _openDocument();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_loading && _error == null && _document != null) {
+        if (_hasStartedStudyForDoc) {
+          unawaited(_studyTracker.resume());
+        }
+      }
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(_studyTracker.pause());
+    }
   }
 
   void _updateMemoryBudgetForDisplay() {
@@ -1360,9 +1400,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _focusNormRects = const [];
       });
       if (previous != null && !identical(previous, document)) {
-        previous.dispose();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          previous.dispose();
+        });
       }
+      _sessionController.sync(
+        currentSourcePage: _page,
+        totalSourcePages: _pageCount,
+        isReflow: _reflow,
+      );
       unawaited(_initHighlights(document, idFuture));
+      _hasStartedStudyForDoc = true;
+      unawaited(
+        _studyTracker.start(
+          documentId: sha256Hex(widget.path),
+          mode: StudyMode.regular,
+        ),
+      );
       _scheduleInspectPage(_page);
       _rememberPosition(immediate: true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1404,6 +1458,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _rulerFraction.dispose();
     _speechSubscription?.cancel();
+    _studySubscription?.cancel();
+    unawaited(_studyTracker.finish());
     _pdfController.removeListener(_handleViewerPageChanged);
     _pdfImageBudget.dispose();
     _pageTexts.clear();
@@ -1433,6 +1489,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _ocrDragAccum = Offset.zero;
       _clearWordMeaningState();
     });
+    _sessionController.sync(
+      currentSourcePage: number,
+      totalSourcePages: _pageCount,
+    );
     _rememberPosition();
     _scheduleInspectPage(number);
     if (_reflow) _ensurePageText(number);
@@ -1979,6 +2039,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _saveTimer?.cancel();
     void save() {
       if (!mounted) return;
+      _studyTracker.recordInteraction();
       ref
           .read(settingsControllerProvider.notifier)
           .rememberDocument(
@@ -1986,6 +2047,43 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             title: PdfFileGuard.sanitizeDisplayTitle(widget.title),
             page: _page,
           );
+      if (_pageCount > 0) {
+        final progressRepo = ref.read(readingProgressRepositoryProvider);
+        final stableId = _documentId ?? sha256Hex(widget.path);
+        final existing = progressRepo.findByIdSync(stableId) ??
+            progressRepo.findByPathSync(widget.path);
+        final base = existing ??
+            ReadingProgress(
+              documentId: stableId,
+              lastPath: widget.path,
+              updatedAtUtc: DateTime.now().toUtc(),
+            );
+        final next = (base.documentId == stableId
+                ? base
+                : ReadingProgress(
+                    documentId: stableId,
+                    lastPath: widget.path,
+                    lastSourcePage: base.lastSourcePage,
+                    sourcePageCount: base.sourcePageCount,
+                    normalizedViewportOffset: base.normalizedViewportOffset,
+                    sourceBlockId: base.sourceBlockId,
+                    sourceCharOffset: base.sourceCharOffset,
+                    furthestSourcePage: base.furthestSourcePage,
+                    viewedRanges: base.viewedRanges,
+                    status: base.status,
+                    updatedAtUtc: base.updatedAtUtc,
+                    completedAtUtc: base.completedAtUtc,
+                  ))
+            .recordSettledPage(
+              sourcePage: _page,
+              pageCount: _pageCount,
+              path: widget.path,
+              blockId: _activeReflowAnchor?.blockId,
+              charOffset: _activeReflowAnchor?.blockOffset,
+              nowUtc: DateTime.now().toUtc(),
+            );
+        unawaited(progressRepo.save(next));
+      }
     }
 
     if (immediate) {
@@ -2243,6 +2341,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       case _ReaderMenuAction.summarizeRest:
         await _showSummary(rest: true);
         return;
+      case _ReaderMenuAction.focusSession:
+        final docId = _documentId ?? sha256Hex(widget.path);
+        if (_studySnapshot.isFocusActive) {
+          await _studyTracker.endFocus(continueRegular: true);
+        } else {
+          await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
+        }
+        return;
       case _ReaderMenuAction.focusMode:
         _setChromeVisible(false);
         return;
@@ -2299,14 +2405,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       rawSettings,
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
-    final settings = resolved.effectiveSettings;
-    _sessionController.sync(
-      currentSourcePage: _page,
-      totalSourcePages: _pageCount,
-      isReflow: _reflow,
-      isPaperMode: settings.paperMode,
-      paperFreeZoom: _paperFreeZoom,
+    ref.listen<bool>(
+      settingsControllerProvider.select((s) => s.paperMode),
+      (_, nextPaperMode) {
+        if (!mounted) return;
+        _sessionController.sync(
+          isPaperMode: nextPaperMode,
+          paperFreeZoom: nextPaperMode ? _paperFreeZoom : false,
+        );
+        if (!nextPaperMode && _paperFreeZoom) {
+          setState(() => _paperFreeZoom = false);
+        }
+      },
     );
+    final settings = resolved.effectiveSettings;
     _syncBreakTimer(settings.studyBreakMinutes);
     final palette = ReaderPalette.of(settings.themeId);
     final fa = settings.language == AppLanguage.fa;
@@ -2548,6 +2660,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
+                      value: _ReaderMenuAction.focusSession,
+                      child: ListTile(
+                        leading: Icon(
+                          _studySnapshot.isFocusActive
+                              ? Icons.timer_off_outlined
+                              : Icons.timer_outlined,
+                        ),
+                        title: Text(
+                          _studySnapshot.isFocusActive
+                              ? (fa ? 'پایان جلسه تمرکز' : 'End focus session')
+                              : (fa
+                                  ? 'شروع جلسه تمرکز (۲۵ دقیقه)'
+                                  : 'Start focus session (25 min)'),
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
                       value: _ReaderMenuAction.focusMode,
                       child: ListTile(
                         leading: const Icon(Icons.fullscreen_rounded),
@@ -2569,6 +2698,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           Positioned.fill(
             child: _buildContent(settings, palette, strings, reduceMotion),
           ),
+          if (_studySnapshot.isFocusActive ||
+              _studySnapshot.inactivityPromptVisible)
+            Positioned(
+              top: 10,
+              left: 14,
+              child: SafeArea(
+                child: FocusSessionBar(
+                  snapshot: _studySnapshot,
+                  palette: palette,
+                  fa: fa,
+                  onPauseResume: () {
+                    if (_studySnapshot.isPaused) {
+                      unawaited(_studyTracker.resume());
+                    } else {
+                      unawaited(_studyTracker.pause());
+                    }
+                  },
+                  onEndFocus: () =>
+                      unawaited(_studyTracker.endFocus(continueRegular: true)),
+                  onConfirmContinue: () =>
+                      unawaited(_studyTracker.confirmStillReading()),
+                ),
+              ),
+            ),
           if (_showBreakBanner)
             Positioned(
               top: 12,
@@ -3357,28 +3510,34 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted || !pdf.isReady) return;
     final settings = ref.read(settingsControllerProvider);
     try {
-      final layout = pdf.layout;
-      final viewWidth = pdf.viewSize.width;
-      final documentWidth = layout.documentSize.width;
-      if (viewWidth <= 0 || documentWidth <= 0) return;
-      final fitWidthZoom = viewWidth / documentWidth;
-      final factor = zoomFactorOverride ??
-          (_reflowOnPdfTypography
-              ? _pdfVisualZoomFactor
-              : pdfZoomFactorForFontScale(fontScale ?? settings.fontScale));
-      final targetZoom = (fitWidthZoom * factor)
-          .clamp(pdf.minScale, pdf.maxScale)
-          .toDouble();
       final effectiveDuration = (settings.paperMode || settings.reduceMotion)
           ? Duration.zero
           : duration;
-      if (targetZoom > 0 &&
-          (targetZoom - pdf.currentZoom).abs() > 0.001) {
-        await pdf.setZoom(
-          pdf.centerPosition,
-          targetZoom,
-          duration: effectiveDuration,
-        );
+      if (shouldApplyFitWidthZoom(
+        paperMode: settings.paperMode,
+        paperFreeZoom: _paperFreeZoom,
+        zoomFactorOverride: zoomFactorOverride,
+      )) {
+        final layout = pdf.layout;
+        final viewWidth = pdf.viewSize.width;
+        final documentWidth = layout.documentSize.width;
+        if (viewWidth <= 0 || documentWidth <= 0) return;
+        final fitWidthZoom = viewWidth / documentWidth;
+        final factor = zoomFactorOverride ??
+            (_reflowOnPdfTypography
+                ? _pdfVisualZoomFactor
+                : pdfZoomFactorForFontScale(fontScale ?? settings.fontScale));
+        final targetZoom = (fitWidthZoom * factor)
+            .clamp(pdf.minScale, pdf.maxScale)
+            .toDouble();
+        if (targetZoom > 0 &&
+            (targetZoom - pdf.currentZoom).abs() > 0.001) {
+          await pdf.setZoom(
+            pdf.centerPosition,
+            targetZoom,
+            duration: effectiveDuration,
+          );
+        }
       }
       if (jumpToPage != null) {
         await pdf.goToPage(
@@ -3571,6 +3730,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _hasActivePdfSelection = false;
       _clearWordMeaningState();
     });
+    _sessionController.sync(
+      isReflow: enabled,
+      currentSourcePage: _page,
+      totalSourcePages: _pageCount,
+    );
   }
 
   void _activateReflowFromPdfTypography() {
@@ -3638,41 +3802,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final documentId = await _resolveDocumentId();
     if (!mounted || documentId == null) return;
     final strings = context.strings;
-    final existing = (await AdaptiveAnnotationStore.loadForDocument(
-      documentId,
-    )).where(
-      (item) =>
-          item.kind == AdaptiveAnnotationKind.bookmark &&
-          item.anchor.sourcePage == _page,
-    );
-    if (existing.isNotEmpty) {
-      for (final item in existing) {
-        await AdaptiveAnnotationStore.remove(documentId, item.id);
-      }
-      if (mounted) _showMessage(strings['adaptive_annotation_removed']);
-      return;
-    }
     final pageText = (await _ensurePageText(_page)).trim();
     if (!mounted) return;
-    final quote = pageText.isEmpty
-        ? '${strings['page']} $_page'
-        : excerptForText(pageText);
-    final annotation = AdaptiveAnnotation(
-      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.bookmark),
-      kind: AdaptiveAnnotationKind.bookmark,
-      anchor: AdaptiveAnchor(
-        blockId: 'pdf-page-$_page',
-        blockOffset: 0,
-        sourcePage: _page,
-        sourceStart: 0,
-        sourceEnd: pageText.isEmpty ? 1 : math.min(200, pageText.length),
-        quote: quote,
-      ),
-      createdAt: DateTime.now(),
-    );
     try {
-      await AdaptiveAnnotationStore.save(documentId, annotation);
-      if (mounted) _showMessage(strings['adaptive_bookmark_saved']);
+      final result = await ref.read(togglePageBookmarkProvider)(
+            documentId: documentId,
+            sourcePage: _page,
+            pageText: pageText,
+            fallbackLabel: '${strings['page']} $_page',
+          );
+      if (!mounted) return;
+      _showMessage(
+        result.status == BookmarkToggleStatus.removed
+            ? strings['adaptive_annotation_removed']
+            : strings['adaptive_bookmark_saved'],
+      );
     } catch (_) {
       if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
     }
@@ -3684,9 +3828,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final strings = context.strings;
     final settings = ref.read(settingsControllerProvider);
     final palette = ReaderPalette.of(settings.themeId);
-    final annotations = await AdaptiveAnnotationStore.loadForDocument(
-      documentId,
-    );
+    final repository = ref.read(annotationRepositoryProvider);
+    final annotations = (await repository.loadForDocument(documentId))
+        .map(toLegacyAnnotation)
+        .toList(growable: false);
     if (!mounted) return;
     await showAdaptiveAnnotationsModal(
       context: context,
@@ -3697,7 +3842,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onJump: (anchor) => unawaited(_jumpToPage(anchor.sourcePage)),
       onDelete: (annotation) async {
         try {
-          await AdaptiveAnnotationStore.remove(documentId, annotation.id);
+          await repository.remove(documentId, annotation.id);
         } catch (_) {
           if (mounted) {
             _showMessage(strings['adaptive_annotation_save_failed']);

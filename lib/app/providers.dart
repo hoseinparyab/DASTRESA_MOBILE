@@ -9,7 +9,15 @@ import '../core/models/app_settings.dart';
 import '../core/settings/secure_config_store.dart';
 import '../core/settings/settings_controller.dart';
 import '../core/settings/settings_repository.dart';
+import '../features/annotations/data/repositories/shared_prefs_annotation_repository.dart';
+import '../features/annotations/domain/repositories/annotation_repository.dart';
+import '../features/annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../features/dictionary/gemini_word_meaning_client.dart';
+import '../features/reading_progress/data/repositories/shared_prefs_reading_progress_repository.dart';
+import '../features/reading_progress/domain/repositories/reading_progress_repository.dart';
+import '../features/study_analytics/data/repositories/shared_prefs_study_analytics_repository.dart';
+import '../features/study_analytics/domain/repositories/study_analytics_repository.dart';
+import '../features/study_analytics/domain/services/study_session_tracker.dart';
 import '../features/highlight/saved_quote_repository.dart';
 import '../features/summary/summary_client.dart';
 import '../features/tts/dastresa_audio_handler.dart';
@@ -28,9 +36,7 @@ final ttsCacheProvider = Provider<TtsCache>(
 );
 
 /// Overridden in `main()` after `AudioService.init()`.
-final audioHandlerProvider = Provider<DastresaAudioHandler?>(
-  (ref) => null,
-);
+final audioHandlerProvider = Provider<DastresaAudioHandler?>((ref) => null);
 
 final secureConfigStoreProvider = Provider<SecureConfigStore>(
   (ref) => SecureConfigStore(),
@@ -42,8 +48,8 @@ final settingsRepositoryProvider = Provider<SettingsRepository>(
 
 final settingsControllerProvider =
     StateNotifierProvider<SettingsController, AppSettings>(
-  (ref) => SettingsController(ref.watch(settingsRepositoryProvider)),
-);
+      (ref) => SettingsController(ref.watch(settingsRepositoryProvider)),
+    );
 
 final ttsClientProvider = Provider<GradioTtsClient>(
   (ref) => GradioTtsClient(
@@ -80,9 +86,80 @@ final savedQuoteRepositoryProvider = Provider<SavedQuoteRepository>((ref) {
 });
 
 final savedQuotesProvider =
-    StateNotifierProvider<SavedQuotesController, AsyncValue<List<SavedQuoteEntry>>>(
-  (ref) => SavedQuotesController(
-    ref.watch(savedQuoteRepositoryProvider),
-    () => ref.read(settingsControllerProvider).recentDocuments,
-  ),
+    StateNotifierProvider<
+      SavedQuotesController,
+      AsyncValue<List<SavedQuoteEntry>>
+    >(
+      (ref) => SavedQuotesController(
+        ref.watch(savedQuoteRepositoryProvider),
+        () => ref.read(settingsControllerProvider).recentDocuments,
+      ),
+    );
+
+final annotationRepositoryProvider = Provider<AnnotationRepository>((ref) {
+  final repository = SharedPrefsAnnotationRepository(
+    ref.watch(sharedPreferencesProvider),
+  );
+  ref.onDispose(repository.dispose);
+  return repository;
+});
+
+final readingPositionRepositoryProvider = Provider<ReadingPositionRepository>((
+  ref,
+) {
+  return SharedPrefsReadingPositionRepository(
+    ref.watch(sharedPreferencesProvider),
+  );
+});
+
+final togglePageBookmarkProvider = Provider<TogglePageBookmark>(
+  (ref) => TogglePageBookmark(ref.watch(annotationRepositoryProvider)),
 );
+
+final readingProgressRepositoryProvider = Provider<ReadingProgressRepository>((
+  ref,
+) {
+  final repository = SharedPrefsReadingProgressRepository(
+    ref.watch(sharedPreferencesProvider),
+  );
+  ref.onDispose(repository.dispose);
+  return repository;
+});
+
+/// Increments whenever persisted reading progress changes so Library/History
+/// rebuild immediately without polling or reopening documents.
+final readingProgressRevisionProvider = StreamProvider<int>((ref) async* {
+  final repo = ref.watch(readingProgressRepositoryProvider);
+  var rev = 0;
+  yield rev;
+  await for (final _ in repo.changes) {
+    yield ++rev;
+  }
+});
+
+final studyAnalyticsRepositoryProvider = Provider<StudyAnalyticsRepository>((
+  ref,
+) {
+  final repository = SharedPrefsStudyAnalyticsRepository(
+    ref.watch(sharedPreferencesProvider),
+  );
+  ref.onDispose(repository.dispose);
+  return repository;
+});
+
+final studyAnalyticsRevisionProvider = StreamProvider<int>((ref) async* {
+  final repo = ref.watch(studyAnalyticsRepositoryProvider);
+  var rev = 0;
+  yield rev;
+  await for (final _ in repo.changes) {
+    yield ++rev;
+  }
+});
+
+final studyTrackerProvider = Provider<StudySessionTracker>((ref) {
+  final tracker = StudySessionTracker(
+    repository: ref.watch(studyAnalyticsRepositoryProvider),
+  );
+  ref.onDispose(tracker.dispose);
+  return tracker;
+});

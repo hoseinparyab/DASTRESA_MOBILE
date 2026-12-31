@@ -86,6 +86,17 @@ void main() {
 
       expect(find.byType(NavigationDrawer), findsOneWidget);
       expect(find.text('ذره‌بین متن'), findsOneWidget);
+      final drawerScrollable = find
+          .descendant(
+            of: find.byType(NavigationDrawer),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'),
+        120,
+        scrollable: drawerScrollable,
+      );
       expect(find.text('بدون حساب، بدون تبلیغ، بدون ردیابی'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

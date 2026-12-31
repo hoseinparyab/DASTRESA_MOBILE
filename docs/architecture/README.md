@@ -54,3 +54,15 @@ flowchart TD
 - [ADR-001: Pragmatic Modular Monolith & Ports](./ADR-001-modular-monolith-and-ports.md)
 - [ADR-002: Unified HighlightRepository & SavedQuotes Read Model](./ADR-002-highlight-repository-and-saved-quotes.md)
 - [ADR-003: Shared PdfDocumentLauncher & Responsive AppShell Contract](./ADR-003-shared-pdf-launcher-and-responsive-shell.md)
+- [ADR-004: Feature-First Vertical Slice Migration & Annotations Port](./ADR-004-feature-first-vertical-slices-and-annotations-port.md)
+
+## 6. Incremental Feature-First Migration Status
+
+| Slice | Status | Notes |
+|---|---|---|
+| Annotations (bookmarks, notes, reading position) | In progress (Slice 1) | Pure domain entities/ports + `TogglePageBookmark` + `SharedPrefsAnnotationRepository` under `lib/features/annotations/`, wired into `reader_screen.dart` via Riverpod while keeping legacy `SharedPreferences` keys intact |
+| Highlights & OCR quotes | Planned (Slice 2) | `PdfHighlightStore` & `RegionQuoteStore` still called directly from `reader_screen.dart` |
+| AdaptiveReaderView persistence injection | Planned (Slice 3) | Currently uses static `AdaptiveAnnotationStore` / `AdaptivePositionStore` |
+| Reader decomposition | Planned (Slice 4) | Split UI/controllers out of `reader_screen.dart` (4,588 lines) |
+| Extraction & Search contracts | Planned (Slice 5) | Decouple `reader` from OCR plugin types; add anchor-based offline search |
+| Settings & Library relocation | Planned (Slice 6) | Move once cross-feature references use public ports |

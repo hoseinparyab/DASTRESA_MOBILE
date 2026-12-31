@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show GlobalCupertinoLocalizations;
 import 'package:dastresa_mobile/app/theme/app_theme.dart';
 import 'package:dastresa_mobile/core/contracts/word_meaning_provider.dart';
 import 'package:dastresa_mobile/core/models/app_settings.dart';
@@ -165,6 +167,14 @@ void main() {
         ),
       );
 
+      adapter.statusCode = 404;
+      await expectLater(
+        () => client.lookup(const WordMeaningRequest(word: 'واژه')),
+        throwsA(
+          isA<WordMeaningException>().having((e) => e.code, 'code', 'failed'),
+        ),
+      );
+
       await expectLater(
         () => client.lookup(WordMeaningRequest(word: 'کلمه ' * 30)),
         throwsA(
@@ -192,6 +202,7 @@ void main() {
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
           ],
           home: Scaffold(
             body: SizedBox(
@@ -224,6 +235,7 @@ void main() {
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
           ],
           home: Scaffold(
             body: SizedBox(

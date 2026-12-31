@@ -13,6 +13,17 @@ class DastresaSummaryClient implements SummaryProvider {
   DastresaSummaryClient(this._secrets);
 
   final SecureConfigStore _secrets;
+  Dio? _dio;
+  String? _dioBaseUrl;
+
+  Dio _clientForBaseUrl(String baseUrl) {
+    if (_dio != null && _dioBaseUrl == baseUrl) {
+      return _dio!;
+    }
+    _dio = NetworkFactory.plainDio(baseUrl);
+    _dioBaseUrl = baseUrl;
+    return _dio!;
+  }
 
   @override
   Future<String> summarize({
@@ -42,7 +53,7 @@ class DastresaSummaryClient implements SummaryProvider {
       throw const SummaryException('summary_failed', 'Invalid API key format');
     }
 
-    final dio = NetworkFactory.plainDio(baseUri.toString());
+    final dio = _clientForBaseUrl(baseUri.toString());
     try {
       final response = await dio.post<dynamic>(
         '/api/summarize',
