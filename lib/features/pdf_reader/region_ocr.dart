@@ -95,6 +95,33 @@ class RegionQuoteStore {
     }
     revision.value++;
   }
+
+  static Future<void> deleteMatch({
+    required String path,
+    required int page,
+    required String text,
+    SharedPreferences? prefs,
+  }) async {
+    final store = prefs ?? await SharedPreferences.getInstance();
+    final raw = store.getString(_key);
+    if (raw == null) return;
+    final decoded = jsonDecode(raw) as List;
+    final target = text.trim();
+    final kept = <dynamic>[];
+    for (final entry in decoded) {
+      try {
+        final q = RegionQuote.fromJson((entry as Map).cast<String, dynamic>());
+        if (q.path == path && q.page == page && q.text.trim() == target) {
+          continue;
+        }
+        kept.add(entry);
+      } catch (_) {}
+    }
+    if (!await store.setString(_key, jsonEncode(kept))) {
+      throw StateError('Could not update quotes');
+    }
+    revision.value++;
+  }
 }
 
 Future<Uint8List> _png(PdfImage image) async {

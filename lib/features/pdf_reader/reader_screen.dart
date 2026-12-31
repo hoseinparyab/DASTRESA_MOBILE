@@ -28,6 +28,7 @@ import '../annotations/data/mappers/adaptive_annotation_mapper.dart';
 import '../annotations/domain/entities/document_anchor.dart';
 import '../annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../dictionary/word_meaning_overlay.dart';
+import '../reading_profiles/domain/entities/book_reading_profile.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
 import '../study_analytics/domain/entities/study_models.dart';
 import '../study_analytics/domain/services/study_session_tracker.dart';
@@ -84,6 +85,7 @@ enum _ReaderMenuAction {
   summarize,
   summarizeRest,
   focusSession,
+  bookProfile,
   focusMode,
 }
 
@@ -320,6 +322,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _ocrCache.remove(_ocrCache.keys.first);
       }
       _ocrFailedPages.remove(page);
+      final ocrText = parsed.words.map((w) => w.text).join(' ').trim();
+      if (ocrText.isNotEmpty) {
+        unawaited(
+          ref.read(searchIndexRepositoryProvider).upsertPage(
+                documentId: _documentId ?? sha256Hex(widget.path),
+                sourcePage: page,
+                text: ocrText,
+                source: 'ocr',
+              ),
+        );
+      }
       return parsed;
     } catch (_) {
       if (mounted && identical(document, _document)) {
@@ -1704,6 +1717,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         text = pageText.fullText.trim();
       }
       if (!mounted) return text;
+      if (text.trim().isNotEmpty) {
+        unawaited(
+          ref.read(searchIndexRepositoryProvider).upsertPage(
+                documentId: _documentId ?? sha256Hex(widget.path),
+                sourcePage: page,
+                text: text,
+                source: 'text',
+              ),
+        );
+      }
       setState(() {
         _pageTexts.remove(page);
         _pageTexts[page] = text;
@@ -2349,6 +2372,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
         }
         return;
+      case _ReaderMenuAction.bookProfile:
+        await _openBookProfileDialog();
+        return;
       case _ReaderMenuAction.focusMode:
         _setChromeVisible(false);
         return;
@@ -2397,12 +2423,93 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
+  Future<void> _openBookProfileDialog() async {
+    final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
+    final repo = ref.read(bookProfileRepositoryProvider);
+    final docId = _documentId ?? sha256Hex(widget.path);
+    final current = repo.loadSync(docId);
+    final global = ref.read(settingsControllerProvider);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(fa ? 'تنظیمات این کتاب' : 'Book reading profile'),
+        content: Text(
+          current != null && current.hasOverrides
+              ? (fa
+                  ? 'این کتاب از پروفایل اختصاصی (جدا از پیش‌فرض کلی کتاب‌ها) استفاده می‌کند.'
+                  : 'This book currently uses its own reading overrides.')
+              : (fa
+                  ? 'این کتاب از تنظیمات پیش‌فرض کتاب‌ها استفاده می‌کند. می‌توانید تنظیمات فعلی را فقط برای این کتاب ذخیره کنید.'
+                  : 'This book follows global defaults. Save current settings for this book only.'),
+        ),
+        actions: [
+          if (current != null && current.hasOverrides)
+            TextButton(
+              onPressed: () async {
+                await repo.reset(docId);
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) {
+                  setState(() {});
+                  _showMessage(
+                    fa
+                        ? 'تنظیمات این کتاب به پیش‌فرض برگشت.'
+                        : 'Book profile reset to defaults.',
+                  );
+                }
+              },
+              child: Text(fa ? 'بازگشت به پیش‌فرض' : 'Reset to default'),
+            ),
+          FilledButton(
+            onPressed: () async {
+              final next = BookReadingProfile(
+                documentId: docId,
+                fontScale: global.fontScale,
+                lineHeight: global.lineHeight,
+                paragraphSpacing: global.paragraphSpacing,
+                readerMargin: global.readerMargin,
+                readerWidthFactor: global.readerWidthFactor,
+                readerFontFamily: global.readerFontFamily,
+                themeId: global.themeId,
+                invertPdf: global.invertPdf,
+                highContrastPdf: global.highContrastPdf,
+                pdfBrightness: global.pdfBrightness,
+                pdfContrast: global.pdfContrast,
+                showReadingRuler: global.showReadingRuler,
+                paperMode: global.paperMode,
+                pdfZoomFactor: _pdfVisualZoomFactor,
+                updatedAtUtc: DateTime.now().toUtc(),
+              );
+              await repo.save(next);
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (mounted) {
+                setState(() {});
+                _showMessage(
+                  fa
+                      ? 'تنظیمات فقط برای این کتاب ذخیره شد.'
+                      : 'Saved settings for this book only.',
+                );
+              }
+            },
+            child: Text(fa ? 'فقط این کتاب' : 'Save for this book'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
     final rawSettings = ref.watch(settingsControllerProvider);
+    ref.watch(bookProfileRevisionProvider);
+    final activeDocId = _documentId ?? sha256Hex(widget.path);
+    final bookProfile =
+        ref.watch(bookProfileRepositoryProvider).loadSync(activeDocId);
+    final settingsWithBookOverrides =
+        bookProfile != null ? bookProfile.applyTo(rawSettings) : rawSettings;
     final resolved = AccessibilityResolver.resolve(
-      rawSettings,
+      settingsWithBookOverrides,
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
     ref.listen<bool>(
@@ -2673,6 +2780,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               : (fa
                                   ? 'شروع جلسه تمرکز (۲۵ دقیقه)'
                                   : 'Start focus session (25 min)'),
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.bookProfile,
+                      child: ListTile(
+                        leading: const Icon(Icons.menu_book_outlined),
+                        title: Text(
+                          fa ? 'تنظیمات این کتاب' : 'Book reading profile',
                         ),
                       ),
                     ),

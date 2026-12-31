@@ -9,10 +9,12 @@ import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
+import '../search/presentation/pages/global_search_sheet.dart';
 import '../study_analytics/domain/entities/study_models.dart';
 import '../study_analytics/presentation/pages/monthly_story_sheet.dart';
 import '../study_analytics/presentation/pages/study_history_screen.dart';
 import '../study_analytics/presentation/widgets/study_dashboard_section.dart';
+import 'highlights_tab.dart';
 
 class LibraryTab extends ConsumerStatefulWidget {
   const LibraryTab({super.key, this.onOpenMenu});
@@ -322,9 +324,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                     decoration: InputDecoration(
                       hintText: strings['home_search_hint'],
                       prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_query.isNotEmpty)
+                            IconButton(
                               tooltip: strings['home_search_clear'],
                               onPressed: () {
                                 _searchController.clear();
@@ -332,6 +336,18 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                               },
                               icon: const Icon(Icons.close_rounded),
                             ),
+                          IconButton(
+                            tooltip: fa
+                                ? 'جست‌وجو در متن و یادداشت‌ها'
+                                : 'Global search',
+                            onPressed: () => showGlobalSearchSheet(
+                              context,
+                              initialQuery: _query,
+                            ),
+                            icon: const Icon(Icons.manage_search_rounded),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -531,18 +547,47 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                         ),
                       ],
                       const SizedBox(height: 10),
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: FilledButton.tonalIcon(
-                          onPressed: () =>
-                              _openDocument(doc.path, initialPage: resumePage),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(
-                            progress == null && resumePage <= 1
-                                ? (fa ? 'شروع مطالعه' : 'Start reading')
-                                : (fa ? 'ادامهٔ مطالعه' : 'Resume reading'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => HighlightsTab(
+                                  initialDocumentId:
+                                      progress?.documentId ??
+                                      sha256Hex(doc.path),
+                                  showBackButton: true,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.sticky_note_2_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              fa ? 'یادداشت‌های این کتاب' : 'Book notes',
+                            ),
                           ),
-                        ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _openDocument(
+                              doc.path,
+                              initialPage: resumePage,
+                            ),
+                            icon: const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              progress == null && resumePage <= 1
+                                  ? (fa ? 'شروع مطالعه' : 'Start reading')
+                                  : (fa ? 'ادامهٔ مطالعه' : 'Resume reading'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

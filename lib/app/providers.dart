@@ -10,11 +10,14 @@ import '../core/settings/secure_config_store.dart';
 import '../core/settings/settings_controller.dart';
 import '../core/settings/settings_repository.dart';
 import '../features/annotations/data/repositories/shared_prefs_annotation_repository.dart';
+import '../features/annotations/data/repositories/shared_prefs_hub_loader.dart';
 import '../features/annotations/domain/repositories/annotation_repository.dart';
 import '../features/annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../features/dictionary/gemini_word_meaning_client.dart';
+import '../features/reading_profiles/data/repositories/shared_prefs_book_profile_repository.dart';
 import '../features/reading_progress/data/repositories/shared_prefs_reading_progress_repository.dart';
 import '../features/reading_progress/domain/repositories/reading_progress_repository.dart';
+import '../features/search/data/repositories/shared_prefs_search_index_repository.dart';
 import '../features/study_analytics/data/repositories/shared_prefs_study_analytics_repository.dart';
 import '../features/study_analytics/domain/repositories/study_analytics_repository.dart';
 import '../features/study_analytics/domain/services/study_session_tracker.dart';
@@ -163,3 +166,39 @@ final studyTrackerProvider = Provider<StudySessionTracker>((ref) {
   ref.onDispose(tracker.dispose);
   return tracker;
 });
+
+final unifiedNotesHubProvider = Provider<UnifiedNotesHubService>(
+  (ref) => UnifiedNotesHubService(
+    prefs: ref.watch(sharedPreferencesProvider),
+    annotations: ref.watch(annotationRepositoryProvider),
+    progress: ref.watch(readingProgressRepositoryProvider),
+  ),
+);
+
+final bookProfileRepositoryProvider = Provider<BookReadingProfileRepository>((
+  ref,
+) {
+  final repo = BookReadingProfileRepository(
+    ref.watch(sharedPreferencesProvider),
+  );
+  ref.onDispose(repo.dispose);
+  return repo;
+});
+
+final bookProfileRevisionProvider = StreamProvider<int>((ref) async* {
+  final repo = ref.watch(bookProfileRepositoryProvider);
+  var rev = 0;
+  yield rev;
+  await for (final _ in repo.changes) {
+    yield ++rev;
+  }
+});
+
+final searchIndexRepositoryProvider =
+    Provider<SharedPrefsSearchIndexRepository>((ref) {
+      final repo = SharedPrefsSearchIndexRepository(
+        ref.watch(sharedPreferencesProvider),
+      );
+      ref.onDispose(repo.dispose);
+      return repo;
+    });
