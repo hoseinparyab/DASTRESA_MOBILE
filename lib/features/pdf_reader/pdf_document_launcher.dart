@@ -50,6 +50,8 @@ class PdfDocumentLauncher {
     BuildContext context, {
     required String path,
     int initialPage = 1,
+    List<Rect>? initialAnchorRects,
+    String? initialAnchorText,
     bool showOpenedBanner = false,
   }) async {
     final strings = context.strings;
@@ -65,8 +67,13 @@ class PdfDocumentLauncher {
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            ReaderScreen(path: path, title: name, initialPage: initialPage),
+        builder: (_) => ReaderScreen(
+          path: path,
+          title: name,
+          initialPage: initialPage,
+          initialAnchorRects: initialAnchorRects,
+          initialAnchorText: initialAnchorText,
+        ),
       ),
     );
   }

@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show compute;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/models/app_settings.dart';
+import '../../../../core/utils/hash_utils.dart';
 import '../../../pdf_reader/pdf_highlights.dart';
 import '../../../pdf_reader/region_ocr.dart';
 import '../../../reading_progress/domain/repositories/reading_progress_repository.dart';
@@ -32,6 +34,7 @@ class UnifiedNotesHubService {
   ({String title, String path}) _resolveDocInfo(
     String documentId,
     List<RecentDocument> recentDocuments,
+    Map<String, RecentDocument> contentHashIndex,
   ) {
     final prog = _progress.findByIdSync(documentId);
     if (prog != null && prog.lastPath.isNotEmpty) {
@@ -42,6 +45,10 @@ class UnifiedNotesHubService {
       }
       return (title: _cleanTitle(prog.lastPath), path: prog.lastPath);
     }
+    final byHash = contentHashIndex[documentId];
+    if (byHash != null) {
+      return (title: _cleanTitle(byHash.title), path: byHash.path);
+    }
     for (final doc in recentDocuments) {
       if (doc.path == documentId || doc.title == documentId) {
         return (title: _cleanTitle(doc.title), path: doc.path);
@@ -50,11 +57,30 @@ class UnifiedNotesHubService {
     return (title: _cleanTitle(documentId), path: documentId);
   }
 
+  Future<Map<String, RecentDocument>> _buildContentHashIndex(
+    List<RecentDocument> recentDocuments,
+  ) async {
+    final map = <String, RecentDocument>{};
+    for (final doc in recentDocuments) {
+      final cached = _progress.findByPathSync(doc.path);
+      if (cached != null) {
+        map[cached.documentId] = doc;
+        continue;
+      }
+      try {
+        final hash = await compute(sha256FileHex, doc.path);
+        map[hash] = doc;
+      } catch (_) {}
+    }
+    return map;
+  }
+
   Future<List<HubItem>> loadAll({
     required List<RecentDocument> recentDocuments,
   }) async {
     final items = <HubItem>[];
     final seenIds = <String>{};
+    final contentHashIndex = await _buildContentHashIndex(recentDocuments);
 
     // 1. Notes & Bookmarks from AnnotationRepository (all known doc IDs).
     final docIds = <String>{};
@@ -68,7 +94,7 @@ class UnifiedNotesHubService {
       }
     }
     for (final docId in docIds) {
-      final info = _resolveDocInfo(docId, recentDocuments);
+      final info = _resolveDocInfo(docId, recentDocuments, contentHashIndex);
       final annotations = await _annotations.loadForDocument(docId);
       for (final a in annotations) {
         if (!seenIds.add('ann:${a.id}')) continue;
@@ -98,7 +124,11 @@ class UnifiedNotesHubService {
       final highlights = await PdfHighlightStore.loadAll(prefs: _prefs);
       for (final h in highlights) {
         if (!seenIds.add('hl:${h.id}')) continue;
-        final info = _resolveDocInfo(h.documentId, recentDocuments);
+        final info = _resolveDocInfo(
+          h.documentId,
+          recentDocuments,
+          contentHashIndex,
+        );
         items.add(
           HubItem(
             id: h.id,
@@ -112,6 +142,10 @@ class UnifiedNotesHubService {
             createdAt: h.createdAt,
             sourceStart: h.charStart,
             sourceEnd: h.charEnd,
+            targetRects: [
+              for (final r in h.rects)
+                (left: r.left, top: r.top, right: r.right, bottom: r.bottom),
+            ],
           ),
         );
       }
@@ -136,6 +170,14 @@ class UnifiedNotesHubService {
             originalQuote: trimmed,
             colorValue: 0xFFFDE047,
             regionRectIndex: i,
+            targetRects: [
+              (
+                left: q.rect.left,
+                top: q.rect.top,
+                right: q.rect.right,
+                bottom: q.rect.bottom,
+              ),
+            ],
           ),
         );
       }

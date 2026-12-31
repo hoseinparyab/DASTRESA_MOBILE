@@ -62,6 +62,7 @@ class HubItem {
     this.sourceStart,
     this.sourceEnd,
     this.regionRectIndex,
+    this.targetRects = const [],
   });
 
   final String id;
@@ -84,6 +85,10 @@ class HubItem {
   final int? sourceStart;
   final int? sourceEnd;
   final int? regionRectIndex;
+
+  /// Normalized `0..1` source PDF rectangles for exact line navigation.
+  final List<({double left, double top, double right, double bottom})>
+      targetRects;
 
   String get displayPrimary =>
       originalQuote.trim().isNotEmpty ? originalQuote.trim() : userText.trim();

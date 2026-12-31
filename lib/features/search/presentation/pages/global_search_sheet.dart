@@ -407,6 +407,12 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
                                       context,
                                       path: item.documentPath,
                                       initialPage: item.sourcePage ?? 1,
+                                      initialAnchorText:
+                                          item.sourcePage != null
+                                              ? item.snippet
+                                                  .replaceAll('…', '')
+                                                  .trim()
+                                              : null,
                                     );
                                   },
                           ),

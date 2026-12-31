@@ -558,11 +558,29 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
                               ),
                             ),
                           TextButton.icon(
-                            onPressed: () => PdfDocumentLauncher.openDocument(
-                              context,
-                              path: item.documentPath,
-                              initialPage: item.sourcePage,
-                            ),
+                            onPressed: () {
+                              final rects = item.targetRects
+                                  .map(
+                                    (r) => Rect.fromLTRB(
+                                      r.left,
+                                      r.top,
+                                      r.right,
+                                      r.bottom,
+                                    ),
+                                  )
+                                  .toList(growable: false);
+                              PdfDocumentLauncher.openDocument(
+                                context,
+                                path: item.documentPath,
+                                initialPage: item.sourcePage,
+                                initialAnchorRects:
+                                    rects.isEmpty ? null : rects,
+                                initialAnchorText:
+                                    item.originalQuote.trim().isEmpty
+                                        ? null
+                                        : item.originalQuote.trim(),
+                              );
+                            },
                             icon: const Icon(
                               Icons.open_in_new_rounded,
                               size: 18,
