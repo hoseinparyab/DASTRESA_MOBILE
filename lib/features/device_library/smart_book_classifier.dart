@@ -31,6 +31,20 @@ enum BookCategory {
     BookCategory.documents => fa ? 'اسناد، فرم و عمومی' : 'Documents & Forms',
     BookCategory.other => fa ? 'سایر' : 'Other',
   };
+
+  /// Concise label for compact horizontal filter pills.
+  String shortLabel(bool fa) => switch (this) {
+    BookCategory.literature => fa ? 'ادبیات' : 'Fiction',
+    BookCategory.psychology => fa ? 'روان‌شناسی' : 'Mindset',
+    BookCategory.historyPolitics => fa ? 'سیاست و تاریخ' : 'Politics',
+    BookCategory.scienceTech => fa ? 'فناوری' : 'Tech',
+    BookCategory.business => fa ? 'اقتصاد' : 'Business',
+    BookCategory.education => fa ? 'آموزش' : 'Education',
+    BookCategory.religious => fa ? 'دین و اخلاق' : 'Ethics',
+    BookCategory.health => fa ? 'سلامت' : 'Health',
+    BookCategory.documents => fa ? 'اسناد' : 'Docs',
+    BookCategory.other => fa ? 'سایر' : 'Other',
+  };
 }
 
 enum LibrarySortMode {

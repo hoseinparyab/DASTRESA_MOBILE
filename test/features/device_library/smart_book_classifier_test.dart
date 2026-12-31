@@ -169,7 +169,10 @@ void main() {
         find.byKey(const ValueKey('library_sort_option_titleAsc')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('مرتب‌سازی: نام کتاب (الف تا ی)'), findsWidgets);
+      final sortButton = tester.widget<IconButton>(
+        find.byKey(const ValueKey('library_sort_button')),
+      );
+      expect(sortButton.tooltip, 'مرتب‌سازی: نام کتاب (الف تا ی)');
     },
   );
 
@@ -251,76 +254,81 @@ void main() {
     },
   );
 
-  test('sortLibraryDocuments places only explicitly completed books at the end', () {
-    final completedDoc = RecentDocument(
-      path: '/tmp/completed.pdf',
-      title: 'A - Completed.pdf',
-      lastPage: 20,
-      lastOpenedAt: DateTime.utc(2026, 12, 31),
-    );
-    final fullNotCheckedDoc = RecentDocument(
-      path: '/tmp/full.pdf',
-      title: 'C - 100pct Not Checked.pdf',
-      lastPage: 20,
-      lastOpenedAt: DateTime.utc(2026, 12, 29),
-    );
-    final activeDoc = RecentDocument(
-      path: '/tmp/active.pdf',
-      title: 'B - Active.pdf',
-      lastPage: 5,
-      lastOpenedAt: DateTime.utc(2026, 12, 30),
-    );
+  test(
+    'sortLibraryDocuments places only explicitly completed books at the end',
+    () {
+      final completedDoc = RecentDocument(
+        path: '/tmp/completed.pdf',
+        title: 'A - Completed.pdf',
+        lastPage: 20,
+        lastOpenedAt: DateTime.utc(2026, 12, 31),
+      );
+      final fullNotCheckedDoc = RecentDocument(
+        path: '/tmp/full.pdf',
+        title: 'C - 100pct Not Checked.pdf',
+        lastPage: 20,
+        lastOpenedAt: DateTime.utc(2026, 12, 29),
+      );
+      final activeDoc = RecentDocument(
+        path: '/tmp/active.pdf',
+        title: 'B - Active.pdf',
+        lastPage: 5,
+        lastOpenedAt: DateTime.utc(2026, 12, 30),
+      );
 
-    final progressByPath = <String, ReadingProgress?>{
-      completedDoc.path: ReadingProgress(
-        documentId: 'id-completed',
-        lastPath: completedDoc.path,
-        lastSourcePage: 20,
-        sourcePageCount: 20,
-        status: ReadingStatus.completed,
-        updatedAtUtc: DateTime.utc(2026, 12, 31),
-        completedAtUtc: DateTime.utc(2026, 12, 31),
-      ),
-      fullNotCheckedDoc.path: ReadingProgress(
-        documentId: 'id-full',
-        lastPath: fullNotCheckedDoc.path,
-        lastSourcePage: 20,
-        sourcePageCount: 20,
-        status: ReadingStatus.inProgress,
-        updatedAtUtc: DateTime.utc(2026, 12, 29),
-      ),
-      activeDoc.path: ReadingProgress(
-        documentId: 'id-active',
-        lastPath: activeDoc.path,
-        lastSourcePage: 5,
-        sourcePageCount: 20,
-        status: ReadingStatus.inProgress,
-        updatedAtUtc: DateTime.utc(2026, 12, 30),
-      ),
-    };
+      final progressByPath = <String, ReadingProgress?>{
+        completedDoc.path: ReadingProgress(
+          documentId: 'id-completed',
+          lastPath: completedDoc.path,
+          lastSourcePage: 20,
+          sourcePageCount: 20,
+          status: ReadingStatus.completed,
+          updatedAtUtc: DateTime.utc(2026, 12, 31),
+          completedAtUtc: DateTime.utc(2026, 12, 31),
+        ),
+        fullNotCheckedDoc.path: ReadingProgress(
+          documentId: 'id-full',
+          lastPath: fullNotCheckedDoc.path,
+          lastSourcePage: 20,
+          sourcePageCount: 20,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: DateTime.utc(2026, 12, 29),
+        ),
+        activeDoc.path: ReadingProgress(
+          documentId: 'id-active',
+          lastPath: activeDoc.path,
+          lastSourcePage: 5,
+          sourcePageCount: 20,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: DateTime.utc(2026, 12, 30),
+        ),
+      };
 
-    final byRecent = sortLibraryDocuments(
-      [completedDoc, fullNotCheckedDoc, activeDoc],
-      sortMode: LibrarySortMode.recent,
-      progressByPath: progressByPath,
-      deviceByPath: const {},
-      fa: true,
-    );
-    expect(
-      byRecent.map((d) => d.path).toList(),
-      [activeDoc.path, fullNotCheckedDoc.path, completedDoc.path],
-    );
+      final byRecent = sortLibraryDocuments(
+        [completedDoc, fullNotCheckedDoc, activeDoc],
+        sortMode: LibrarySortMode.recent,
+        progressByPath: progressByPath,
+        deviceByPath: const {},
+        fa: true,
+      );
+      expect(byRecent.map((d) => d.path).toList(), [
+        activeDoc.path,
+        fullNotCheckedDoc.path,
+        completedDoc.path,
+      ]);
 
-    final byTitle = sortLibraryDocuments(
-      [completedDoc, fullNotCheckedDoc, activeDoc],
-      sortMode: LibrarySortMode.titleAsc,
-      progressByPath: progressByPath,
-      deviceByPath: const {},
-      fa: true,
-    );
-    expect(
-      byTitle.map((d) => d.path).toList(),
-      [activeDoc.path, fullNotCheckedDoc.path, completedDoc.path],
-    );
-  });
+      final byTitle = sortLibraryDocuments(
+        [completedDoc, fullNotCheckedDoc, activeDoc],
+        sortMode: LibrarySortMode.titleAsc,
+        progressByPath: progressByPath,
+        deviceByPath: const {},
+        fa: true,
+      );
+      expect(byTitle.map((d) => d.path).toList(), [
+        activeDoc.path,
+        fullNotCheckedDoc.path,
+        completedDoc.path,
+      ]);
+    },
+  );
 }

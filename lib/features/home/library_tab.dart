@@ -676,100 +676,206 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                             initialPage: allDocs.first.lastPage,
                           ),
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _searchController,
-                    onChanged: (v) => setState(() => _query = v),
-                    decoration: InputDecoration(
-                      hintText: strings['home_search_hint'],
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_query.isNotEmpty)
-                            IconButton(
-                              tooltip: strings['home_search_clear'],
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _query = '');
-                              },
-                              icon: const Icon(Icons.close_rounded),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          onChanged: (v) => setState(() => _query = v),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
                             ),
-                          IconButton(
-                            tooltip: fa
-                                ? 'جست‌وجو در متن و یادداشت‌ها'
-                                : 'Global search',
-                            onPressed: () => showGlobalSearchSheet(
-                              context,
-                              initialQuery: _query,
+                            hintText: fa ? 'جست‌وجو…' : 'Search…',
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              size: 20,
                             ),
-                            icon: const Icon(Icons.manage_search_rounded),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (deviceState.supported &&
-                      deviceState.checked &&
-                      !deviceState.hasPermission) ...[
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.35,
-                          ),
-                        ),
-                      ),
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 10,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 460),
-                            child: Row(
+                            suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  Icons.folder_copy_outlined,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(
-                                    fa
-                                        ? 'برای نمایش خودکار همهٔ PDFهای دستگاه، دسترسی فایل را فعال کنید؛ یا با «باز کردن PDF» فایل‌ها را یکی‌یکی انتخاب کنید.'
-                                        : 'Allow file access to list all device PDFs automatically, or keep opening PDFs one by one.',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      height: 1.5,
+                                if (_query.isNotEmpty)
+                                  IconButton(
+                                    tooltip: strings['home_search_clear'],
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
                                     ),
+                                  ),
+                                IconButton(
+                                  tooltip: fa
+                                      ? 'جست‌وجو در متن و یادداشت‌ها'
+                                      : 'Global search',
+                                  onPressed: () => showGlobalSearchSheet(
+                                    context,
+                                    initialQuery: _query,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.manage_search_rounded,
+                                    size: 20,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          FilledButton.tonalIcon(
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        key: const ValueKey('library_sort_button'),
+                        tooltip: fa
+                            ? 'مرتب‌سازی: ${sortMode.label(fa)}'
+                            : 'Sort: ${sortMode.label(fa)}',
+                        isSelected:
+                            sortMode != LibrarySortMode.recent ||
+                            groupMode != LibraryGroupMode.none,
+                        constraints: const BoxConstraints(
+                          minWidth: 46,
+                          minHeight: 46,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              (sortMode != LibrarySortMode.recent ||
+                                  groupMode != LibraryGroupMode.none)
+                              ? theme.colorScheme.primaryContainer
+                              : theme.colorScheme.surfaceContainerLow,
+                          foregroundColor:
+                              (sortMode != LibrarySortMode.recent ||
+                                  groupMode != LibraryGroupMode.none)
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurfaceVariant,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(
+                              color:
+                                  (sortMode != LibrarySortMode.recent ||
+                                      groupMode != LibraryGroupMode.none)
+                                  ? theme.colorScheme.primary.withValues(
+                                      alpha: 0.45,
+                                    )
+                                  : theme.dividerColor,
+                            ),
+                          ),
+                        ),
+                        onPressed: () => _showSortAndGroupSheet(
+                          currentSort: sortMode,
+                          currentGroup: groupMode,
+                          fa: fa,
+                        ),
+                        icon: const Icon(Icons.sort_rounded, size: 22),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        key: const ValueKey('library_smart_group_chip'),
+                        tooltip: fa ? 'دسته‌بندی هوشمند' : 'Smart categories',
+                        isSelected: groupMode == LibraryGroupMode.smartCategory,
+                        constraints: const BoxConstraints(
+                          minWidth: 46,
+                          minHeight: 46,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              groupMode == LibraryGroupMode.smartCategory
+                              ? theme.colorScheme.primaryContainer
+                              : theme.colorScheme.surfaceContainerLow,
+                          foregroundColor:
+                              groupMode == LibraryGroupMode.smartCategory
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurfaceVariant,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            side: BorderSide(
+                              color: groupMode == LibraryGroupMode.smartCategory
+                                  ? theme.colorScheme.primary.withValues(
+                                      alpha: 0.45,
+                                    )
+                                  : theme.dividerColor,
+                            ),
+                          ),
+                        ),
+                        onPressed: () {
+                          final nextSmart =
+                              groupMode != LibraryGroupMode.smartCategory;
+                          if (!nextSmart) {
+                            setState(() => _selectedCategory = null);
+                          }
+                          ref
+                              .read(settingsControllerProvider.notifier)
+                              .patch(
+                                (s) => s.copyWith(
+                                  libraryGroupMode: nextSmart
+                                      ? LibraryGroupMode.smartCategory.name
+                                      : LibraryGroupMode.none.name,
+                                ),
+                              );
+                        },
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 21),
+                        selectedIcon: const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 21,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (deviceState.supported &&
+                      deviceState.checked &&
+                      !deviceState.hasPermission) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.3,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.folder_copy_outlined,
+                            size: 20,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              fa
+                                  ? 'برای نمایش همهٔ PDFهای دستگاه، دسترسی فایل را فعال کنید.'
+                                  : 'Allow file access to load all device PDFs.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
                             key: const ValueKey('library_grant_storage_access'),
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                            ),
                             onPressed: () => ref
                                 .read(deviceLibraryControllerProvider.notifier)
                                 .requestPermissionAndScan(),
-                            icon: const Icon(
-                              Icons.folder_open_rounded,
-                              size: 18,
-                            ),
-                            label: Text(
-                              fa ? 'فعال‌سازی دسترسی' : 'Allow access',
-                            ),
+                            child: Text(fa ? 'فعال‌سازی' : 'Allow'),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                   ],
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -778,47 +884,65 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                         for (final entry in [
                           (
                             _LibraryShelf.all,
-                            fa
-                                ? 'تمام کتاب‌ها (${toPersianDigits('${allDocs.length}')})'
-                                : 'All (${allDocs.length})',
+                            fa ? 'همه' : 'All',
+                            allDocs.length,
                             Icons.library_books_outlined,
                           ),
                           if (deviceState.hasPermission)
                             (
                               _LibraryShelf.device,
-                              fa
-                                  ? 'روی دستگاه (${toPersianDigits('${deviceState.files.length}')})'
-                                  : 'On device (${deviceState.files.length})',
+                              fa ? 'دستگاه' : 'Device',
+                              deviceState.files.length,
                               Icons.folder_outlined,
                             ),
                           (
                             _LibraryShelf.queue,
-                            fa
-                                ? 'در صف خواندن (${toPersianDigits('$queueCount')})'
-                                : 'Queue ($queueCount)',
+                            fa ? 'صف' : 'Queue',
+                            queueCount,
                             Icons.playlist_play_rounded,
                           ),
                           (
                             _LibraryShelf.completed,
-                            fa
-                                ? 'خوانده‌شده (${toPersianDigits('$completedCount')})'
-                                : 'Completed ($completedCount)',
+                            fa ? 'خوانده' : 'Done',
+                            completedCount,
                             Icons.task_alt_rounded,
                           ),
                           (
                             _LibraryShelf.favorites,
-                            fa
-                                ? 'مورد علاقه (${toPersianDigits('$favoriteCount')})'
-                                : 'Favorites ($favoriteCount)',
+                            fa ? 'برگزیده' : 'Fav',
+                            favoriteCount,
                             Icons.star_outline_rounded,
                           ),
                         ])
                           Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            padding: const EdgeInsetsDirectional.only(end: 6),
                             child: ChoiceChip(
                               key: ValueKey('library_shelf_${entry.$1.name}'),
-                              avatar: Icon(entry.$3, size: 18),
-                              label: Text(entry.$2),
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              avatar: Icon(
+                                entry.$4,
+                                size: 16,
+                                color: activeShelf == entry.$1
+                                    ? theme.colorScheme.primary
+                                    : theme.colorScheme.onSurfaceVariant,
+                              ),
+                              label: Text(
+                                entry.$3 > 0
+                                    ? '${entry.$2} ${fa ? toPersianDigits('${entry.$3}') : entry.$3}'
+                                    : entry.$2,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: activeShelf == entry.$1
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
                               selected: activeShelf == entry.$1,
                               onSelected: (_) =>
                                   setState(() => _shelf = entry.$1),
@@ -827,67 +951,31 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const ValueKey('library_sort_button'),
-                        onPressed: () => _showSortAndGroupSheet(
-                          currentSort: sortMode,
-                          currentGroup: groupMode,
-                          fa: fa,
-                        ),
-                        icon: const Icon(Icons.sort_rounded, size: 18),
-                        label: Text(
-                          fa
-                              ? 'مرتب‌سازی: ${sortMode.label(fa)}'
-                              : 'Sort: ${sortMode.label(fa)}',
-                        ),
-                      ),
-                      FilterChip(
-                        key: const ValueKey('library_smart_group_chip'),
-                        avatar: const Icon(
-                          Icons.auto_awesome_outlined,
-                          size: 18,
-                        ),
-                        label: Text(
-                          fa ? 'دسته‌بندی هوشمند' : 'Smart categories',
-                        ),
-                        selected: groupMode == LibraryGroupMode.smartCategory,
-                        onSelected: (selected) {
-                          if (!selected) {
-                            setState(() => _selectedCategory = null);
-                          }
-                          ref
-                              .read(settingsControllerProvider.notifier)
-                              .patch(
-                                (s) => s.copyWith(
-                                  libraryGroupMode: selected
-                                      ? LibraryGroupMode.smartCategory.name
-                                      : LibraryGroupMode.none.name,
-                                ),
-                              );
-                        },
-                      ),
-                    ],
-                  ),
                   if (showCategoryChips) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
                           Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            padding: const EdgeInsetsDirectional.only(end: 6),
                             child: ChoiceChip(
                               key: const ValueKey('library_category_all'),
+                              showCheckmark: false,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               label: Text(
-                                fa
-                                    ? 'همه موضوع‌ها (${toPersianDigits('${shelfFiltered.length}')})'
-                                    : 'All topics (${shelfFiltered.length})',
+                                fa ? 'همه' : 'All',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  fontWeight: effectiveSelectedCategory == null
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
                               ),
                               selected: effectiveSelectedCategory == null,
                               onSelected: (_) =>
@@ -896,15 +984,30 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                           ),
                           for (final catEntry in sortedCategories)
                             Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 8),
+                              padding: const EdgeInsetsDirectional.only(end: 6),
                               child: ChoiceChip(
                                 key: ValueKey(
                                   'library_category_${catEntry.key.name}',
                                 ),
+                                showCheckmark: false,
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
                                 label: Text(
                                   fa
-                                      ? '${catEntry.key.label(fa)} (${toPersianDigits('${catEntry.value}')})'
-                                      : '${catEntry.key.label(fa)} (${catEntry.value})',
+                                      ? '${catEntry.key.shortLabel(fa)} ${toPersianDigits('${catEntry.value}')}'
+                                      : '${catEntry.key.shortLabel(fa)} ${catEntry.value}',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight:
+                                        effectiveSelectedCategory ==
+                                            catEntry.key
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
                                 ),
                                 selected:
                                     effectiveSelectedCategory == catEntry.key,
@@ -917,7 +1020,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                 ],
               );
             }
