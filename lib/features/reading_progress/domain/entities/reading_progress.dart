@@ -93,6 +93,8 @@ class ReadingProgress {
     this.furthestSourcePage,
     this.viewedRanges = const [],
     this.status = ReadingStatus.notStarted,
+    this.isFavorite = false,
+    this.inReadingQueue = false,
     required this.updatedAtUtc,
     this.completedAtUtc,
   });
@@ -120,6 +122,8 @@ class ReadingProgress {
   final List<PageRange> viewedRanges;
 
   final ReadingStatus status;
+  final bool isFavorite;
+  final bool inReadingQueue;
   final DateTime updatedAtUtc;
   final DateTime? completedAtUtc;
 
@@ -198,6 +202,8 @@ class ReadingProgress {
       status: status == ReadingStatus.completed
           ? ReadingStatus.completed
           : ReadingStatus.inProgress,
+      isFavorite: isFavorite,
+      inReadingQueue: inReadingQueue,
       updatedAtUtc: nowUtc.toUtc(),
       completedAtUtc: completedAtUtc,
     );
@@ -214,6 +220,8 @@ class ReadingProgress {
     furthestSourcePage: furthestSourcePage,
     viewedRanges: viewedRanges,
     status: ReadingStatus.completed,
+    isFavorite: isFavorite,
+    inReadingQueue: false,
     updatedAtUtc: nowUtc.toUtc(),
     completedAtUtc: nowUtc.toUtc(),
   );
@@ -229,8 +237,44 @@ class ReadingProgress {
     furthestSourcePage: furthestSourcePage,
     viewedRanges: viewedRanges,
     status: isOpened ? ReadingStatus.inProgress : ReadingStatus.notStarted,
+    isFavorite: isFavorite,
+    inReadingQueue: inReadingQueue,
     updatedAtUtc: nowUtc.toUtc(),
     completedAtUtc: null,
+  );
+
+  ReadingProgress toggleFavorite(DateTime nowUtc) => ReadingProgress(
+    documentId: documentId,
+    lastPath: lastPath,
+    lastSourcePage: lastSourcePage,
+    sourcePageCount: sourcePageCount,
+    normalizedViewportOffset: normalizedViewportOffset,
+    sourceBlockId: sourceBlockId,
+    sourceCharOffset: sourceCharOffset,
+    furthestSourcePage: furthestSourcePage,
+    viewedRanges: viewedRanges,
+    status: status,
+    isFavorite: !isFavorite,
+    inReadingQueue: inReadingQueue,
+    updatedAtUtc: nowUtc.toUtc(),
+    completedAtUtc: completedAtUtc,
+  );
+
+  ReadingProgress toggleReadingQueue(DateTime nowUtc) => ReadingProgress(
+    documentId: documentId,
+    lastPath: lastPath,
+    lastSourcePage: lastSourcePage,
+    sourcePageCount: sourcePageCount,
+    normalizedViewportOffset: normalizedViewportOffset,
+    sourceBlockId: sourceBlockId,
+    sourceCharOffset: sourceCharOffset,
+    furthestSourcePage: furthestSourcePage,
+    viewedRanges: viewedRanges,
+    status: status,
+    isFavorite: isFavorite,
+    inReadingQueue: !inReadingQueue,
+    updatedAtUtc: nowUtc.toUtc(),
+    completedAtUtc: completedAtUtc,
   );
 
   Map<String, dynamic> toJson() => {
@@ -246,6 +290,8 @@ class ReadingProgress {
     if (viewedRanges.isNotEmpty)
       'viewedRanges': [for (final r in viewedRanges) r.toJson()],
     'status': status.name,
+    if (isFavorite) 'isFavorite': true,
+    if (inReadingQueue) 'inReadingQueue': true,
     'updatedAtUtc': updatedAtUtc.toUtc().toIso8601String(),
     if (completedAtUtc != null)
       'completedAtUtc': completedAtUtc!.toUtc().toIso8601String(),
@@ -316,6 +362,8 @@ class ReadingProgress {
           ? clampViewedRanges(ranges, pageCount)
           : ranges,
       status: status,
+      isFavorite: raw['isFavorite'] == true,
+      inReadingQueue: raw['inReadingQueue'] == true,
       updatedAtUtc: updated,
       completedAtUtc: completed,
     );

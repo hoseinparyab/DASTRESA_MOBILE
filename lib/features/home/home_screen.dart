@@ -17,18 +17,21 @@ import '../accessibility/preset_selector_sheet.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../magnifier/magnifier_screen.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
+import '../reading_progress/domain/entities/reading_progress.dart';
 import '../settings/settings_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({
     super.key,
     this.onOpenMagnifier,
+    this.onOpenLibrary,
     this.onOpenSettings,
     this.onOpenHighlights,
     this.onOpenMenu,
   });
 
   final VoidCallback? onOpenMagnifier;
+  final VoidCallback? onOpenLibrary;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenHighlights;
   final VoidCallback? onOpenMenu;
@@ -88,10 +91,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      await PdfDocumentLauncher.pickAndOpenPdf(
-        context,
-        showOpenedBanner: true,
-      );
+      await PdfDocumentLauncher.pickAndOpenPdf(context, showOpenedBanner: true);
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -221,10 +221,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final settings = ref.watch(settingsControllerProvider);
     final highlights =
         ref.watch(savedQuotesProvider).valueOrNull ?? const <SavedQuoteEntry>[];
+    final progressRepo = ref.watch(readingProgressRepositoryProvider);
+    ref.watch(readingProgressRevisionProvider);
     final fa = settings.language == AppLanguage.fa;
     final theme = Theme.of(context);
     final recent = settings.recentDocuments;
     final heroDoc = recent.isNotEmpty ? recent.first : null;
+    final heroProgress = heroDoc != null
+        ? progressRepo.findByPathSync(heroDoc.path)
+        : null;
     final listDocs = recent.length > 1 ? recent.sublist(1) : recent;
     final previewHighlights = highlights.length > 2
         ? highlights.sublist(0, 2)
@@ -293,10 +298,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       '${strings['home_profile_prefix']} $profileLabel',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium?.copyWith(
-                                        color:
-                                            theme.colorScheme.onSurfaceVariant,
-                                      ),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
                                     ),
                                   ),
                                   const SizedBox(width: 2),
@@ -374,9 +381,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             const SizedBox(height: 22),
 
-            // Hero "Continue Reading" card
+            // Hero "Continue Reading" card (guides to Library when finished)
             _ContinueReadingCard(
               document: heroDoc,
+              progress: heroProgress,
               pageWord: strings['page'],
               resumeLabel: strings['home_resume'],
               openFirstLabel: strings['home_open_first_pdf'],
@@ -388,6 +396,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       heroDoc.path,
                       initialPage: heroDoc.lastPage,
                     ),
+              onOpenLibrary: widget.onOpenLibrary ?? _openPdf,
             ),
             const SizedBox(height: 28),
 
@@ -440,7 +449,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 if (highlights.isNotEmpty)
                   TextButton.icon(
-                    onPressed: widget.onOpenHighlights ??
+                    onPressed:
+                        widget.onOpenHighlights ??
                         () => _showAllHighlights(highlights),
                     iconAlignment: IconAlignment.end,
                     icon: const Icon(Icons.navigate_next_rounded, size: 22),
@@ -527,33 +537,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 class _ContinueReadingCard extends StatelessWidget {
   const _ContinueReadingCard({
     required this.document,
+    required this.progress,
     required this.pageWord,
     required this.resumeLabel,
     required this.openFirstLabel,
     required this.emptyText,
     required this.fa,
     required this.onResume,
+    required this.onOpenLibrary,
   });
 
   final RecentDocument? document;
+  final ReadingProgress? progress;
   final String pageWord;
   final String resumeLabel;
   final String openFirstLabel;
   final String emptyText;
   final bool fa;
   final VoidCallback onResume;
+  final VoidCallback onOpenLibrary;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final doc = document;
+    final isCompleted = progress?.status == ReadingStatus.completed;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: theme.dividerColor, width: 1.2),
+        border: Border.all(
+          color: isCompleted ? theme.colorScheme.primary : theme.dividerColor,
+          width: isCompleted ? 1.5 : 1.2,
+        ),
       ),
       child: doc == null
           ? Column(
@@ -571,12 +589,121 @@ class _ContinueReadingCard extends StatelessWidget {
                 ),
               ],
             )
+          : isCompleted
+          ? LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 500;
+                final title = doc.title.replaceAll(
+                  RegExp(r'\.pdf$', caseSensitive: false),
+                  '',
+                );
+                final info = Row(
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 74,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        Icons.task_alt_rounded,
+                        size: 36,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            fa
+                                ? 'مطالعه «$title» تمام شد!'
+                                : 'You finished "$title"!',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            fa
+                                ? 'برای انتخاب کتاب جدید یا دیدن صف خواندن، به کتابخانه سر بزنید.'
+                                : 'Visit the library to pick a new book or check your reading queue.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+
+                final actions = Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      key: const ValueKey('home_completed_open_library'),
+                      onPressed: onOpenLibrary,
+                      icon: const Icon(Icons.menu_book_rounded),
+                      label: Text(fa ? 'رفتن به کتابخانه' : 'Go to library'),
+                    ),
+                    TextButton(
+                      onPressed: onResume,
+                      child: Text(fa ? 'بازخوانی' : 'Read again'),
+                    ),
+                  ],
+                );
+
+                if (!isWide) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [info, const SizedBox(height: 16), actions],
+                  );
+                }
+
+                return IntrinsicHeight(
+                  child: Row(
+                    children: [
+                      Expanded(child: info),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: VerticalDivider(
+                          width: 1,
+                          thickness: 1,
+                          color: theme.dividerColor,
+                        ),
+                      ),
+                      Center(child: actions),
+                    ],
+                  ),
+                );
+              },
+            )
           : LayoutBuilder(
               builder: (context, constraints) {
                 final isWide = constraints.maxWidth >= 500;
+                final currentPage = progress?.safeCurrentPage ?? doc.lastPage;
+                final totalPages = progress?.hasKnownPageCount == true
+                    ? progress!.sourcePageCount!
+                    : null;
                 final pageNum = fa
-                    ? toPersianDigits('${doc.lastPage}')
-                    : '${doc.lastPage}';
+                    ? toPersianDigits('$currentPage')
+                    : '$currentPage';
+                final totalNum = totalPages != null
+                    ? (fa ? toPersianDigits('$totalPages') : '$totalPages')
+                    : null;
+                final pageLabel = totalNum != null
+                    ? (fa
+                          ? '$pageWord $pageNum از $totalNum'
+                          : '$pageWord $pageNum of $totalNum')
+                    : '$pageWord $pageNum';
                 final title = doc.title.replaceAll(
                   RegExp(r'\.pdf$', caseSensitive: false),
                   '',
@@ -618,21 +745,23 @@ class _ContinueReadingCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '$pageWord $pageNum',
+                            pageLabel,
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: ((doc.lastPage % 10) + 1) / 12,
-                              minHeight: 7,
-                              backgroundColor: theme.dividerColor,
-                              color: theme.colorScheme.primary,
+                          if (totalPages != null) ...[
+                            const SizedBox(height: 12),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: progress!.positionFraction,
+                                minHeight: 7,
+                                backgroundColor: theme.dividerColor,
+                                color: theme.colorScheme.primary,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),

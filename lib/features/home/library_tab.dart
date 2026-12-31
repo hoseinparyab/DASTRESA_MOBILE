@@ -25,9 +25,12 @@ class LibraryTab extends ConsumerStatefulWidget {
   ConsumerState<LibraryTab> createState() => _LibraryTabState();
 }
 
+enum _LibraryShelf { all, queue, completed, favorites }
+
 class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  _LibraryShelf _shelf = _LibraryShelf.all;
   bool _picking = false;
 
   @override
@@ -168,6 +171,72 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       );
   }
 
+  Future<void> _toggleFavorite(
+    RecentDocument doc,
+    ReadingProgress? existing,
+    bool fa,
+  ) async {
+    final repo = ref.read(readingProgressRepositoryProvider);
+    final nowUtc = DateTime.now().toUtc();
+    final base =
+        existing ??
+        ReadingProgress(
+          documentId: sha256Hex(doc.path),
+          lastPath: doc.path,
+          lastSourcePage: doc.lastPage > 0 ? doc.lastPage : null,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: nowUtc,
+        );
+    final next = base.toggleFavorite(nowUtc);
+    await repo.save(next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            next.isFavorite
+                ? (fa ? 'به علاقه‌مندی‌ها اضافه شد.' : 'Added to favorites.')
+                : (fa ? 'از علاقه‌مندی‌ها حذف شد.' : 'Removed from favorites.'),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _toggleQueue(
+    RecentDocument doc,
+    ReadingProgress? existing,
+    bool fa,
+  ) async {
+    final repo = ref.read(readingProgressRepositoryProvider);
+    final nowUtc = DateTime.now().toUtc();
+    final base =
+        existing ??
+        ReadingProgress(
+          documentId: sha256Hex(doc.path),
+          lastPath: doc.path,
+          lastSourcePage: doc.lastPage > 0 ? doc.lastPage : null,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: nowUtc,
+        );
+    final next = base.toggleReadingQueue(nowUtc);
+    await repo.save(next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            next.inReadingQueue
+                ? (fa ? 'به صف خواندن اضافه شد.' : 'Added to reading queue.')
+                : (fa
+                      ? 'از صف خواندن برداشته شد.'
+                      : 'Removed from reading queue.'),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
@@ -180,10 +249,30 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     ref.watch(studyAnalyticsRevisionProvider);
 
     final allDocs = settings.recentDocuments;
+    final progressByPath = <String, ReadingProgress?>{
+      for (final d in allDocs) d.path: progressRepo.findByPathSync(d.path),
+    };
+    final queueCount = allDocs
+        .where((d) => progressByPath[d.path]?.inReadingQueue == true)
+        .length;
+    final completedCount = allDocs
+        .where((d) => progressByPath[d.path]?.status == ReadingStatus.completed)
+        .length;
+    final favoriteCount = allDocs
+        .where((d) => progressByPath[d.path]?.isFavorite == true)
+        .length;
+
     final q = _query.trim().toLowerCase();
-    final docs = q.isEmpty
-        ? allDocs
-        : allDocs.where((d) => d.title.toLowerCase().contains(q)).toList();
+    final docs = allDocs.where((d) {
+      if (q.isNotEmpty && !d.title.toLowerCase().contains(q)) return false;
+      final p = progressByPath[d.path];
+      return switch (_shelf) {
+        _LibraryShelf.all => true,
+        _LibraryShelf.queue => p?.inReadingQueue == true,
+        _LibraryShelf.completed => p?.status == ReadingStatus.completed,
+        _LibraryShelf.favorites => p?.isFavorite == true,
+      };
+    }).toList();
 
     final nowLocal = DateTime.now();
     final studySettings = studyRepo.loadSettingsSync();
@@ -350,7 +439,56 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 14),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final entry in [
+                          (
+                            _LibraryShelf.all,
+                            fa
+                                ? 'تمام کتاب‌ها (${toPersianDigits('${allDocs.length}')})'
+                                : 'All (${allDocs.length})',
+                            Icons.library_books_outlined,
+                          ),
+                          (
+                            _LibraryShelf.queue,
+                            fa
+                                ? 'در صف خواندن (${toPersianDigits('$queueCount')})'
+                                : 'Queue ($queueCount)',
+                            Icons.playlist_play_rounded,
+                          ),
+                          (
+                            _LibraryShelf.completed,
+                            fa
+                                ? 'خوانده‌شده (${toPersianDigits('$completedCount')})'
+                                : 'Completed ($completedCount)',
+                            Icons.task_alt_rounded,
+                          ),
+                          (
+                            _LibraryShelf.favorites,
+                            fa
+                                ? 'مورد علاقه (${toPersianDigits('$favoriteCount')})'
+                                : 'Favorites ($favoriteCount)',
+                            Icons.star_outline_rounded,
+                          ),
+                        ])
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            child: ChoiceChip(
+                              key: ValueKey('library_shelf_${entry.$1.name}'),
+                              avatar: Icon(entry.$3, size: 18),
+                              label: Text(entry.$2),
+                              selected: _shelf == entry.$1,
+                              onSelected: (_) =>
+                                  setState(() => _shelf = entry.$1),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 ],
               );
             }
@@ -388,11 +526,29 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             }
 
             if (docs.isEmpty) {
+              final emptyMessage = q.isNotEmpty
+                  ? strings['home_search_empty']
+                  : switch (_shelf) {
+                      _LibraryShelf.queue =>
+                        fa
+                            ? 'کتابی در صف خواندن نیست؛ با دکمه صف روی هر کتاب آن را اضافه کنید.'
+                            : 'No books in your reading queue yet.',
+                      _LibraryShelf.completed =>
+                        fa
+                            ? 'هنوز کتابی به‌عنوان خوانده‌شده علامت‌گذاری نشده است.'
+                            : 'No completed books yet.',
+                      _LibraryShelf.favorites =>
+                        fa
+                            ? 'هنوز کتابی به علاقه‌مندی‌ها اضافه نشده است.'
+                            : 'No favorite books yet.',
+                      _LibraryShelf.all => strings['home_no_recent'],
+                    };
               return Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  strings['home_search_empty'],
+                  emptyMessage,
                   textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                 ),
               );
             }
@@ -412,6 +568,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                 ? progress.positionPercent.round()
                 : null;
             final completed = progress?.status == ReadingStatus.completed;
+            final isFavorite = progress?.isFavorite == true;
+            final inQueue = progress?.inReadingQueue == true;
             final viewed = progress?.viewedPageCount ?? 0;
             final resumePage = currentPage < 1 ? 1 : currentPage;
 
@@ -477,24 +635,78 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                             ),
                           ),
                           IconButton(
-                            tooltip: completed
-                                ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
-                                : (fa
-                                      ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
-                                      : 'Mark completed'),
-                            onPressed: () =>
-                                _toggleCompleted(doc, progress, fa),
+                            tooltip: isFavorite
+                                ? (fa ? 'حذف از علاقه‌مندی‌ها' : 'Unfavorite')
+                                : (fa ? 'افزودن به علاقه‌مندی‌ها' : 'Favorite'),
+                            onPressed: () => _toggleFavorite(doc, progress, fa),
                             icon: Icon(
-                              completed
-                                  ? Icons.replay_rounded
-                                  : Icons.task_alt_rounded,
+                              isFavorite
+                                  ? Icons.star_rounded
+                                  : Icons.star_outline_rounded,
+                              color: isFavorite
+                                  ? const Color(0xFFF59E0B)
+                                  : null,
                             ),
                           ),
-                          IconButton(
-                            tooltip: strings['home_remove'],
-                            onPressed: () =>
-                                _removeRecentWithPolicy(doc, progress, fa),
-                            icon: const Icon(Icons.delete_outline_rounded),
+                          PopupMenuButton<String>(
+                            tooltip: strings['reader_menu'],
+                            onSelected: (action) {
+                              if (action == 'queue') {
+                                _toggleQueue(doc, progress, fa);
+                              } else if (action == 'completed') {
+                                _toggleCompleted(doc, progress, fa);
+                              } else if (action == 'delete') {
+                                _removeRecentWithPolicy(doc, progress, fa);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              if (!completed)
+                                PopupMenuItem(
+                                  value: 'queue',
+                                  child: ListTile(
+                                    leading: Icon(
+                                      inQueue
+                                          ? Icons.playlist_add_check_rounded
+                                          : Icons.playlist_add_rounded,
+                                    ),
+                                    title: Text(
+                                      inQueue
+                                          ? (fa
+                                                ? 'حذف از صف خواندن'
+                                                : 'Remove from queue')
+                                          : (fa
+                                                ? 'افزودن به صف خواندن'
+                                                : 'Add to queue'),
+                                    ),
+                                  ),
+                                ),
+                              PopupMenuItem(
+                                value: 'completed',
+                                child: ListTile(
+                                  leading: Icon(
+                                    completed
+                                        ? Icons.replay_rounded
+                                        : Icons.task_alt_rounded,
+                                  ),
+                                  title: Text(
+                                    completed
+                                        ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                        : (fa
+                                              ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                              : 'Mark completed'),
+                                  ),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: ListTile(
+                                  leading: const Icon(
+                                    Icons.delete_outline_rounded,
+                                  ),
+                                  title: Text(strings['home_remove']),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
