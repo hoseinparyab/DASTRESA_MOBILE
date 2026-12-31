@@ -81,3 +81,15 @@ List<List<double>> pdfPageColorMatrices(AppSettings settings) {
 /// reading font size: 18 -> 0.75x, 24 -> 1x, 32 -> 4/3x, 48 -> 2x.
 double pdfZoomFactorForFontScale(double fontScale) =>
     (fontScale * 0.75).clamp(0.6, 3.0).toDouble();
+
+/// Returns whether fit-width automatic zoom should run on the fixed PDF viewer.
+///
+/// When Paper Mode is active in single-page fit view (without free zoom and
+/// without an explicit zoom override), [SequentialPagesLayout] manages whole-page
+/// fitting and fit-width zoom must not override it.
+bool shouldApplyFitWidthZoom({
+  required bool paperMode,
+  required bool paperFreeZoom,
+  double? zoomFactorOverride,
+}) =>
+    zoomFactorOverride != null || !paperMode || paperFreeZoom;

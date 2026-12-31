@@ -13,6 +13,17 @@ class DastresaSummaryClient implements SummaryProvider {
   DastresaSummaryClient(this._secrets);
 
   final SecureConfigStore _secrets;
+  Dio? _dio;
+  String? _dioBaseUrl;
+
+  Dio _clientForBaseUrl(String baseUrl) {
+    if (_dio != null && _dioBaseUrl == baseUrl) {
+      return _dio!;
+    }
+    _dio = NetworkFactory.plainDio(baseUrl);
+    _dioBaseUrl = baseUrl;
+    return _dio!;
+  }
 
   @override
   Future<String> summarize({
@@ -34,7 +45,10 @@ class DastresaSummaryClient implements SummaryProvider {
         : secrets.summaryBaseUrl.trim();
     final baseUri = UrlValidator.parseSafeHttpsBaseUrl(rawUrl);
     if (baseUri == null) {
-      throw const SummaryException('summary_failed', 'Invalid HTTPS summary URL');
+      throw const SummaryException(
+        'summary_failed',
+        'Invalid HTTPS summary URL',
+      );
     }
 
     final apiKey = secrets.summaryApiKey.trim();
@@ -42,7 +56,7 @@ class DastresaSummaryClient implements SummaryProvider {
       throw const SummaryException('summary_failed', 'Invalid API key format');
     }
 
-    final dio = NetworkFactory.plainDio(baseUri.toString());
+    final dio = _clientForBaseUrl(baseUri.toString());
     try {
       final response = await dio.post<dynamic>(
         '/api/summarize',
@@ -66,7 +80,8 @@ class DastresaSummaryClient implements SummaryProvider {
         if (ok && summary != null && summary.trim().isNotEmpty) {
           return summary.trim();
         }
-        final code = data['error']?.toString() ??
+        final code =
+            data['error']?.toString() ??
             data['code']?.toString() ??
             'summary_failed';
         throw SummaryException(_normalizeCode(code));

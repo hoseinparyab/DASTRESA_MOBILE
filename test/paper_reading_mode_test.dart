@@ -8,6 +8,7 @@ import 'package:dastresa_mobile/core/settings/settings_repository.dart';
 import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_document.dart';
 import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_extractor.dart';
 import 'package:dastresa_mobile/features/pdf_reader/adaptive_reading/adaptive_reader_view.dart';
+import 'package:dastresa_mobile/features/pdf_reader/reader_pdf_appearance.dart';
 import 'package:dastresa_mobile/features/pdf_reader/reading_session_controller.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -282,6 +283,31 @@ void main() {
       );
       await tester.pump();
       expect(viewKey.currentState!.currentVirtualIndex, 1);
+    });
+  });
+
+  group('Fixed PDF Paper Mode zoom policy', () {
+    test('preserves PdfFitMode.fit when Paper Mode is active without free zoom', () {
+      expect(
+        shouldApplyFitWidthZoom(paperMode: true, paperFreeZoom: false),
+        isFalse,
+      );
+      expect(
+        shouldApplyFitWidthZoom(paperMode: true, paperFreeZoom: true),
+        isTrue,
+      );
+      expect(
+        shouldApplyFitWidthZoom(paperMode: false, paperFreeZoom: false),
+        isTrue,
+      );
+      expect(
+        shouldApplyFitWidthZoom(
+          paperMode: true,
+          paperFreeZoom: false,
+          zoomFactorOverride: 1.0,
+        ),
+        isTrue,
+      );
     });
   });
 }
