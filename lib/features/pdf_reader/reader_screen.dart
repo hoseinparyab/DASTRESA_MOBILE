@@ -24,6 +24,9 @@ import '../../core/settings/accessibility_resolver.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../accessibility/preset_selector_sheet.dart';
+import '../annotations/data/mappers/adaptive_annotation_mapper.dart';
+import '../annotations/domain/entities/document_anchor.dart';
+import '../annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../dictionary/word_meaning_overlay.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../settings/settings_screen.dart';
@@ -126,7 +129,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   final Set<int> _checkingKinds = {};
 
   final Map<int, PdfSpokenPageMap> _spokenMaps = {};
-  final AdaptiveExtractor _speechExtractor = AdaptiveExtractor(enableOcr: false);
+  final AdaptiveExtractor _speechExtractor = AdaptiveExtractor(
+    enableOcr: false,
+  );
 
   // Extracted adaptive pages shared by TTS and the reflow view so switching
   // between the fixed PDF and virtual pages (or starting TTS) does not
@@ -567,12 +572,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       text: text,
       color: color.toARGB32(),
       createdAt: DateTime.now(),
-      charStart: resolvedStart != null &&
+      charStart:
+          resolvedStart != null &&
               resolvedEnd != null &&
               resolvedEnd > resolvedStart
           ? resolvedStart
           : null,
-      charEnd: resolvedStart != null &&
+      charEnd:
+          resolvedStart != null &&
               resolvedEnd != null &&
               resolvedEnd > resolvedStart
           ? resolvedEnd
@@ -757,10 +764,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final idx = pageText.isEmpty ? -1 : pageText.indexOf(trimmed);
     final sourceStart = idx >= 0 ? idx : 0;
     final sourceEnd = sourceStart + trimmed.length;
-    final annotation = AdaptiveAnnotation(
-      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.note),
-      kind: AdaptiveAnnotationKind.note,
-      anchor: AdaptiveAnchor(
+    final annotation = DocumentAnnotation(
+      id: createDocumentAnnotationId(AnnotationKind.note),
+      kind: AnnotationKind.note,
+      anchor: DocumentAnchor(
         blockId: 'pdf-page-$page',
         blockOffset: 0,
         sourcePage: page,
@@ -772,7 +779,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       note: note.trim(),
     );
     try {
-      await AdaptiveAnnotationStore.save(documentId, annotation);
+      await ref.read(annotationRepositoryProvider).save(documentId, annotation);
       if (mounted) _showMessage(strings['adaptive_note_saved']);
     } catch (_) {
       if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
@@ -823,7 +830,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final lookupText = await _extractSelectedTextFromDelegate(delegate);
     dismissMenu?.call();
     if (!mounted || lookupText.isEmpty) return;
-    final pageText = _pageTexts[_page] ??
+    final pageText =
+        _pageTexts[_page] ??
         (_rawPageTexts[_page] != null
             ? _normalizeRawPageText(_rawPageTexts[_page]!)
             : null);
@@ -999,8 +1007,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _paintPageHighlights(Canvas canvas, Rect pageRect, PdfPage page) {
-    final colorDistinction =
-        ref.read(settingsControllerProvider).colorDistinctionMode;
+    final colorDistinction = ref
+        .read(settingsControllerProvider)
+        .colorDistinctionMode;
     final highlights = _highlightsByPage[page.pageNumber];
     if (highlights != null) {
       for (final highlight in highlights) {
@@ -1009,9 +1018,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           ..color = fillColor.withValues(alpha: pdfHighlightPaintAlpha);
         final borderPaint = colorDistinction
             ? (Paint()
-              ..color = Colors.black87
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.6)
+                ..color = Colors.black87
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.6)
             : null;
         for (final rect in highlight.rects) {
           final box = denormalizePdfRect(pageRect, rect);
@@ -1528,7 +1537,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final target = page.clamp(1, _pageCount == 0 ? 1 : _pageCount);
     final navToken = _sessionController.beginNavigation();
     final settings = ref.read(settingsControllerProvider);
-    final noAnim = settings.paperMode ||
+    final noAnim =
+        settings.paperMode ||
         settings.reduceMotion ||
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
     try {
@@ -1541,7 +1551,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
     if (!mounted || !_sessionController.isCurrentNavigation(navToken)) return;
     _sessionController.completeNavigation(navToken);
-    _sessionController.sync(currentSourcePage: target, totalSourcePages: _pageCount);
+    _sessionController.sync(
+      currentSourcePage: target,
+      totalSourcePages: _pageCount,
+    );
     setState(() {
       _page = target;
       _ocrSelection = null;
@@ -1585,9 +1598,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final stepDocY = (viewH * 0.72 / zoom) * dyFraction;
     final currentCenter = _pdfController.centerPosition;
     final halfViewH = (viewH / 2) / zoom;
-    final minY = (pageRect.top + halfViewH).clamp(pageRect.top, pageRect.bottom);
-    final maxY =
-        (pageRect.bottom - halfViewH).clamp(pageRect.top, pageRect.bottom);
+    final minY = (pageRect.top + halfViewH).clamp(
+      pageRect.top,
+      pageRect.bottom,
+    );
+    final maxY = (pageRect.bottom - halfViewH).clamp(
+      pageRect.top,
+      pageRect.bottom,
+    );
     final nextY = (currentCenter.dy + stepDocY).clamp(minY, maxY).toDouble();
     final matrix = _pdfController.calcMatrixFor(
       Offset(currentCenter.dx, nextY),
@@ -1606,7 +1624,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     });
     _sessionController.sync(isPaperMode: after, paperFreeZoom: false);
     final message = context.strings[after ? 'paper_mode_on' : 'paper_mode_off'];
-    if (!after || !ref.read(settingsControllerProvider).suppressNonessentialInterruptions) {
+    if (!after ||
+        !ref
+            .read(settingsControllerProvider)
+            .suppressNonessentialInterruptions) {
       _showMessage(message);
     }
     unawaited(
@@ -1833,7 +1854,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       _speechPage = page;
       _speechBaseOffset = offset;
     });
-    await ref.read(speechEngineProvider).speak(
+    await ref
+        .read(speechEngineProvider)
+        .speak(
           slice,
           prefetch: settings.ttsPreload,
           title: widget.title,
@@ -2174,9 +2197,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     : 'Page ${quote.page}',
               ),
               trailing: IconButton(
-                tooltip: fa
-                    ? 'ساخت و اشتراک تصویر'
-                    : 'Create and share image',
+                tooltip: fa ? 'ساخت و اشتراک تصویر' : 'Create and share image',
                 icon: const Icon(Icons.share_rounded),
                 onPressed: () {
                   shareQuote = true;
@@ -2314,19 +2335,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       rawSettings,
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
-    ref.listen<bool>(
-      settingsControllerProvider.select((s) => s.paperMode),
-      (_, nextPaperMode) {
-        if (!mounted) return;
-        _sessionController.sync(
-          isPaperMode: nextPaperMode,
-          paperFreeZoom: nextPaperMode ? _paperFreeZoom : false,
-        );
-        if (!nextPaperMode && _paperFreeZoom) {
-          setState(() => _paperFreeZoom = false);
-        }
-      },
-    );
+    ref.listen<bool>(settingsControllerProvider.select((s) => s.paperMode), (
+      _,
+      nextPaperMode,
+    ) {
+      if (!mounted) return;
+      _sessionController.sync(
+        isPaperMode: nextPaperMode,
+        paperFreeZoom: nextPaperMode ? _paperFreeZoom : false,
+      );
+      if (!nextPaperMode && _paperFreeZoom) {
+        setState(() => _paperFreeZoom = false);
+      }
+    });
     final settings = resolved.effectiveSettings;
     _syncBreakTimer(settings.studyBreakMinutes);
     final palette = ReaderPalette.of(settings.themeId);
@@ -2360,7 +2381,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         },
         const SingleActivator(LogicalKeyboardKey.equal): () {
           if (_reflow) {
-            ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            ref
+                .read(settingsControllerProvider.notifier)
+                .setReaderTypography(
                   fontScale: (settings.fontScale + 0.12).clamp(0.65, 3.0),
                 );
           } else {
@@ -2369,7 +2392,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         },
         const SingleActivator(LogicalKeyboardKey.minus): () {
           if (_reflow) {
-            ref.read(settingsControllerProvider.notifier).setReaderTypography(
+            ref
+                .read(settingsControllerProvider.notifier)
+                .setReaderTypography(
                   fontScale: (settings.fontScale - 0.12).clamp(0.65, 3.0),
                 );
           } else {
@@ -2380,313 +2405,330 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       child: Focus(
         autofocus: true,
         child: Scaffold(
-      backgroundColor: palette.background,
-      appBar: _chromeVisible
-          ? AppBar(
-              leading: IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: strings['close'],
-                icon: const Icon(Icons.close_rounded),
-              ),
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 19),
+          backgroundColor: palette.background,
+          appBar: _chromeVisible
+              ? AppBar(
+                  leading: IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    tooltip: strings['close'],
+                    icon: const Icon(Icons.close_rounded),
                   ),
-                  if (_pageCount > 0)
-                    Text(
-                      '${strings['page']} ${fa ? toPersianDigits('$_page') : _page}'
-                      ' ${strings['of']} '
-                      '${fa ? toPersianDigits('$_pageCount') : _pageCount}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: palette.mutedText,
-                        fontWeight: FontWeight.w400,
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 19),
                       ),
-                    ),
-                ],
-              ),
-              actions: [
-                IconButton(
-                  key: const ValueKey('reader_paper_mode_toggle'),
-                  onPressed: _loading ? null : () => unawaited(_togglePaperMode()),
-                  tooltip: strings['paper_mode'],
-                  style: settings.paperMode
-                      ? IconButton.styleFrom(
-                          backgroundColor:
-                              palette.accent.withValues(alpha: 0.2),
-                          foregroundColor: palette.accent,
-                        )
-                      : null,
-                  icon: Icon(
-                    settings.paperMode
-                        ? Icons.menu_book_rounded
-                        : Icons.menu_book_outlined,
-                    size: 26,
-                  ),
-                ),
-                if (!_reflow)
-                  IconButton(
-                    key: const ValueKey('pdf_settings_button'),
-                    onPressed: _loading ? null : _openPdfSettingsSheet,
-                    tooltip: strings['adaptive_settings'],
-                    icon: const Icon(Icons.tune_rounded, size: 26),
-                  ),
-                IconButton(
-                  onPressed: _loading
-                      ? null
-                      : () {
-                          _setReaderReflow(!_reflow);
-                        },
-                  tooltip: _reflow
-                      ? strings['reader_original']
-                      : strings['reader_reflow'],
-                  icon: Icon(
-                    _reflow
-                        ? Icons.picture_as_pdf_outlined
-                        : Icons.format_align_right_rounded,
-                    size: 27,
-                  ),
-                ),
-                IconButton(
-                  onPressed: _loading ? null : _toggleSpeech,
-                  tooltip: _speech.isBusy
-                      ? strings['reader_tts_stop']
-                      : strings['reader_tts_play'],
-                  icon: Icon(
-                    _speech.isBusy
-                        ? Icons.stop_circle_outlined
-                        : Icons.record_voice_over_rounded,
-                    size: 27,
-                  ),
-                ),
-                PopupMenuButton<_ReaderMenuAction>(
-                  tooltip: strings['reader_menu'],
-                  icon: const Icon(Icons.more_vert_rounded),
-                  onSelected: _handleMenu,
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.regionOcr,
-                      child: Text(
-                        fa
-                            ? 'استخراج متن از این بخش'
-                            : 'Extract text from this area',
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.regionQuotes,
-                      child: Text(
-                        fa ? 'نقل‌قول‌های ذخیره‌شده' : 'Saved quotes',
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.toc,
-                      child: ListTile(
-                        leading: const Icon(Icons.toc_rounded),
-                        title: Text(strings['reader_toc']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.jump,
-                      child: ListTile(
-                        leading: const Icon(Icons.pin_rounded),
-                        title: Text(strings['reader_jump']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.bookmark,
-                      child: ListTile(
-                        leading: const Icon(Icons.bookmark_add_outlined),
-                        title: Text(strings['adaptive_bookmark_add']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.annotations,
-                      child: ListTile(
-                        leading: const Icon(Icons.format_list_bulleted_rounded),
-                        title: Text(strings['adaptive_annotations']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.highlight,
-                      child: ListTile(
-                        leading: const Icon(Icons.format_quote_rounded),
-                        title: Text(strings['highlight_create']),
-                      ),
-                    ),
-                    CheckedPopupMenuItem(
-                      value: _ReaderMenuAction.paperMode,
-                      checked: settings.paperMode,
-                      child: Text(strings['paper_mode']),
-                    ),
-                    CheckedPopupMenuItem(
-                      value: _ReaderMenuAction.ruler,
-                      checked: settings.showReadingRuler,
-                      child: Text(strings['reader_ruler']),
-                    ),
-                    CheckedPopupMenuItem(
-                      value: _ReaderMenuAction.invert,
-                      checked: settings.invertPdf,
-                      child: Text(strings['reader_invert']),
-                    ),
-                    CheckedPopupMenuItem(
-                      value: _ReaderMenuAction.contrast,
-                      checked: settings.highContrastPdf,
-                      child: Text(strings['reader_high_contrast']),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.fitWidth,
-                      child: ListTile(
-                        leading: const Icon(Icons.fit_screen_rounded),
-                        title: Text(strings['pdf_fit_width']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.resetView,
-                      child: ListTile(
-                        leading: const Icon(Icons.visibility_rounded),
-                        title: Text(strings['pdf_reset_view']),
-                      ),
-                    ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.summarize,
-                      child: ListTile(
-                        leading: const Icon(Icons.summarize_rounded),
-                        title: Text(strings['reader_summary']),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.summarizeRest,
-                      child: ListTile(
-                        leading: const Icon(Icons.notes_rounded),
-                        title: Text(strings['reader_summary_document']),
-                      ),
-                    ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: _ReaderMenuAction.focusMode,
-                      child: ListTile(
-                        leading: const Icon(Icons.fullscreen_rounded),
-                        title: Text(strings['reader_fullscreen']),
-                      ),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  onPressed: () => _setChromeVisible(false),
-                  tooltip: strings['reader_fullscreen'],
-                  icon: const Icon(Icons.fullscreen_rounded),
-                ),
-              ],
-            )
-          : null,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: _buildContent(settings, palette, strings, reduceMotion),
-          ),
-          if (_showBreakBanner)
-            Positioned(
-              top: 12,
-              left: 16,
-              right: 16,
-              child: SafeArea(
-                child: Material(
-                  color: palette.surface,
-                  elevation: 4,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: palette.accent, width: 1.5),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(Icons.spa_outlined, color: palette.accent),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            strings['a11y_break_banner'],
-                            style: TextStyle(color: palette.text, fontSize: 14),
+                      if (_pageCount > 0)
+                        Text(
+                          '${strings['page']} ${fa ? toPersianDigits('$_page') : _page}'
+                          ' ${strings['of']} '
+                          '${fa ? toPersianDigits('$_pageCount') : _pageCount}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: palette.mutedText,
+                            fontWeight: FontWeight.w400,
                           ),
                         ),
-                        TextButton(
-                          onPressed: () {
-                            setState(() => _showBreakBanner = false);
-                          },
-                          child: Text(strings['ok']),
+                    ],
+                  ),
+                  actions: [
+                    IconButton(
+                      key: const ValueKey('reader_paper_mode_toggle'),
+                      onPressed: _loading
+                          ? null
+                          : () => unawaited(_togglePaperMode()),
+                      tooltip: strings['paper_mode'],
+                      style: settings.paperMode
+                          ? IconButton.styleFrom(
+                              backgroundColor: palette.accent.withValues(
+                                alpha: 0.2,
+                              ),
+                              foregroundColor: palette.accent,
+                            )
+                          : null,
+                      icon: Icon(
+                        settings.paperMode
+                            ? Icons.menu_book_rounded
+                            : Icons.menu_book_outlined,
+                        size: 26,
+                      ),
+                    ),
+                    if (!_reflow)
+                      IconButton(
+                        key: const ValueKey('pdf_settings_button'),
+                        onPressed: _loading ? null : _openPdfSettingsSheet,
+                        tooltip: strings['adaptive_settings'],
+                        icon: const Icon(Icons.tune_rounded, size: 26),
+                      ),
+                    IconButton(
+                      onPressed: _loading
+                          ? null
+                          : () {
+                              _setReaderReflow(!_reflow);
+                            },
+                      tooltip: _reflow
+                          ? strings['reader_original']
+                          : strings['reader_reflow'],
+                      icon: Icon(
+                        _reflow
+                            ? Icons.picture_as_pdf_outlined
+                            : Icons.format_align_right_rounded,
+                        size: 27,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _loading ? null : _toggleSpeech,
+                      tooltip: _speech.isBusy
+                          ? strings['reader_tts_stop']
+                          : strings['reader_tts_play'],
+                      icon: Icon(
+                        _speech.isBusy
+                            ? Icons.stop_circle_outlined
+                            : Icons.record_voice_over_rounded,
+                        size: 27,
+                      ),
+                    ),
+                    PopupMenuButton<_ReaderMenuAction>(
+                      tooltip: strings['reader_menu'],
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onSelected: _handleMenu,
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.regionOcr,
+                          child: Text(
+                            fa
+                                ? 'استخراج متن از این بخش'
+                                : 'Extract text from this area',
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.regionQuotes,
+                          child: Text(
+                            fa ? 'نقل‌قول‌های ذخیره‌شده' : 'Saved quotes',
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.toc,
+                          child: ListTile(
+                            leading: const Icon(Icons.toc_rounded),
+                            title: Text(strings['reader_toc']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.jump,
+                          child: ListTile(
+                            leading: const Icon(Icons.pin_rounded),
+                            title: Text(strings['reader_jump']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.bookmark,
+                          child: ListTile(
+                            leading: const Icon(Icons.bookmark_add_outlined),
+                            title: Text(strings['adaptive_bookmark_add']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.annotations,
+                          child: ListTile(
+                            leading: const Icon(
+                              Icons.format_list_bulleted_rounded,
+                            ),
+                            title: Text(strings['adaptive_annotations']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.highlight,
+                          child: ListTile(
+                            leading: const Icon(Icons.format_quote_rounded),
+                            title: Text(strings['highlight_create']),
+                          ),
+                        ),
+                        CheckedPopupMenuItem(
+                          value: _ReaderMenuAction.paperMode,
+                          checked: settings.paperMode,
+                          child: Text(strings['paper_mode']),
+                        ),
+                        CheckedPopupMenuItem(
+                          value: _ReaderMenuAction.ruler,
+                          checked: settings.showReadingRuler,
+                          child: Text(strings['reader_ruler']),
+                        ),
+                        CheckedPopupMenuItem(
+                          value: _ReaderMenuAction.invert,
+                          checked: settings.invertPdf,
+                          child: Text(strings['reader_invert']),
+                        ),
+                        CheckedPopupMenuItem(
+                          value: _ReaderMenuAction.contrast,
+                          checked: settings.highContrastPdf,
+                          child: Text(strings['reader_high_contrast']),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.fitWidth,
+                          child: ListTile(
+                            leading: const Icon(Icons.fit_screen_rounded),
+                            title: Text(strings['pdf_fit_width']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.resetView,
+                          child: ListTile(
+                            leading: const Icon(Icons.visibility_rounded),
+                            title: Text(strings['pdf_reset_view']),
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.summarize,
+                          child: ListTile(
+                            leading: const Icon(Icons.summarize_rounded),
+                            title: Text(strings['reader_summary']),
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.summarizeRest,
+                          child: ListTile(
+                            leading: const Icon(Icons.notes_rounded),
+                            title: Text(strings['reader_summary_document']),
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: _ReaderMenuAction.focusMode,
+                          child: ListTile(
+                            leading: const Icon(Icons.fullscreen_rounded),
+                            title: Text(strings['reader_fullscreen']),
+                          ),
                         ),
                       ],
                     ),
+                    IconButton(
+                      onPressed: () => _setChromeVisible(false),
+                      tooltip: strings['reader_fullscreen'],
+                      icon: const Icon(Icons.fullscreen_rounded),
+                    ),
+                  ],
+                )
+              : null,
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: _buildContent(settings, palette, strings, reduceMotion),
+              ),
+              if (_showBreakBanner)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  right: 16,
+                  child: SafeArea(
+                    child: Material(
+                      color: palette.surface,
+                      elevation: 4,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: palette.accent, width: 1.5),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.spa_outlined, color: palette.accent),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                strings['a11y_break_banner'],
+                                style: TextStyle(
+                                  color: palette.text,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                setState(() => _showBreakBanner = false);
+                              },
+                              child: Text(strings['ok']),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          Positioned(
-            top: 10,
-            right: 12,
-            child: AnimatedSwitcher(
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              child: !_chromeVisible
-                  ? SafeArea(
-                      key: const ValueKey('restore_chrome'),
-                      child: Wrap(
-                        spacing: 8,
-                        children: [
-                          if (settings.paperMode)
-                            FilledButton.tonalIcon(
-                              key: const ValueKey('paper_mode_exit_pill'),
-                              onPressed: () => unawaited(_togglePaperMode()),
-                              style: FilledButton.styleFrom(
-                                backgroundColor:
-                                    palette.surface.withValues(alpha: 0.92),
+              Positioned(
+                top: 10,
+                right: 12,
+                child: AnimatedSwitcher(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  child: !_chromeVisible
+                      ? SafeArea(
+                          key: const ValueKey('restore_chrome'),
+                          child: Wrap(
+                            spacing: 8,
+                            children: [
+                              if (settings.paperMode)
+                                FilledButton.tonalIcon(
+                                  key: const ValueKey('paper_mode_exit_pill'),
+                                  onPressed: () =>
+                                      unawaited(_togglePaperMode()),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: palette.surface.withValues(
+                                      alpha: 0.92,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.menu_book_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(strings['paper_mode_exit']),
+                                ),
+                              IconButton.filledTonal(
+                                onPressed: () => _setChromeVisible(true),
+                                tooltip: strings['reader_exit_fullscreen'],
+                                style: IconButton.styleFrom(
+                                  backgroundColor: palette.surface.withValues(
+                                    alpha: 0.88,
+                                  ),
+                                  side: BorderSide(
+                                    color: palette.divider,
+                                    width: 1.1,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.fullscreen_exit_rounded),
                               ),
-                              icon: const Icon(Icons.menu_book_rounded, size: 18),
-                              label: Text(strings['paper_mode_exit']),
-                            ),
-                          IconButton.filledTonal(
-                            onPressed: () => _setChromeVisible(true),
-                            tooltip: strings['reader_exit_fullscreen'],
-                            style: IconButton.styleFrom(
-                              backgroundColor:
-                                  palette.surface.withValues(alpha: 0.88),
-                              side: BorderSide(color: palette.divider, width: 1.1),
-                            ),
-                            icon: const Icon(Icons.fullscreen_exit_rounded),
+                            ],
                           ),
-                        ],
-                      ),
-                    )
-                  : const SizedBox.shrink(key: ValueKey('chrome_shown')),
-            ),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('chrome_shown')),
+                ),
+              ),
+            ],
           ),
-        ],
+          bottomNavigationBar: AnimatedSwitcher(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: _chromeVisible && !_loading && _error == null
+                ? KeyedSubtree(
+                    key: const ValueKey('bottom_bar'),
+                    child: _buildBottomBar(settings, palette, strings, fa),
+                  )
+                : const SizedBox.shrink(key: ValueKey('no_bottom_bar')),
+          ),
+        ),
       ),
-      bottomNavigationBar: AnimatedSwitcher(
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 180),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: _chromeVisible && !_loading && _error == null
-            ? KeyedSubtree(
-                key: const ValueKey('bottom_bar'),
-                child: _buildBottomBar(settings, palette, strings, fa),
-              )
-            : const SizedBox.shrink(key: ValueKey('no_bottom_bar')),
-      ),
-    ),
-    ),
     );
   }
 
@@ -2750,7 +2792,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             duration: reduceMotion
                 ? Duration.zero
                 : const Duration(milliseconds: 180),
-            child: (_chromeVisible &&
+            child:
+                (_chromeVisible &&
                     !_reflow &&
                     !settings.suppressNonessentialInterruptions &&
                     _pageKinds.containsKey(_page) &&
@@ -2876,10 +2919,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       _addNoteFromText(page: _ocrSelectionPage, text: preview),
                     ),
                     onLookupMeaning: () {
-                      final box = _contentStackKey.currentContext
-                          ?.findRenderObject() as RenderBox?;
+                      final box =
+                          _contentStackKey.currentContext?.findRenderObject()
+                              as RenderBox?;
                       final size = box?.size ?? MediaQuery.sizeOf(context);
-                      final pageContext = parsed.words.map((w) => w.text).join(' ');
+                      final pageContext = parsed.words
+                          .map((w) => w.text)
+                          .join(' ');
                       unawaited(
                         _lookupWordMeaning(
                           rawSelection: preview,
@@ -2979,9 +3025,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               initialFontSize: (settings.fontScale * 18.0).clamp(22.0, 36.0),
               normalizedSelectionY: _focusAnchorY,
               onClose: _clearFocusCard,
-              onReadAloud: () => unawaited(
-                _speakCustomSelection(_focusText!, _focusPage),
-              ),
+              onReadAloud: () =>
+                  unawaited(_speakCustomSelection(_focusText!, _focusPage)),
               onAddNote: () => unawaited(
                 _addNoteFromText(page: _focusPage, text: _focusText!),
               ),
@@ -3108,8 +3153,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     var localAnchor = anchor;
     if (anchorIsGlobal) {
-      final box = _contentStackKey.currentContext?.findRenderObject()
-          as RenderBox?;
+      final box =
+          _contentStackKey.currentContext?.findRenderObject() as RenderBox?;
       if (box != null) {
         localAnchor = box.globalToLocal(anchor);
       }
@@ -3132,13 +3177,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     final targetLanguage = ref.read(settingsControllerProvider).language.code;
     try {
-      final result = await ref.read(wordMeaningProvider).lookup(
-        WordMeaningRequest(
-          word: cleanedWord,
-          contextSentence: snippet,
-          targetLanguage: targetLanguage,
-        ),
-      );
+      final result = await ref
+          .read(wordMeaningProvider)
+          .lookup(
+            WordMeaningRequest(
+              word: cleanedWord,
+              contextSentence: snippet,
+              targetLanguage: targetLanguage,
+            ),
+          );
       if (!mounted || seq != _meaningRequestSeq) return;
       setState(() {
         _meaningLoading = false;
@@ -3184,21 +3231,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
-    final pdfMargin =
-        _chromeVisible ? settings.readerMargin.clamp(8.0, 48.0).toDouble() : 0.0;
+    final pdfMargin = _chromeVisible
+        ? settings.readerMargin.clamp(8.0, 48.0).toDouble()
+        : 0.0;
     Widget viewer = PdfViewer(
       _documentRef ?? PdfDocumentRefDirect(document, autoDispose: false),
       controller: _pdfController,
       params: PdfViewerParams(
         backgroundColor: palette.background,
         layoutStrategy: (settings.paperMode && !_paperFreeZoom)
-            ? SequentialPagesLayout(
-                fitMode: PdfFitMode.fit,
-                margin: pdfMargin,
-              )
-            : SequentialPagesLayout(
-                margin: pdfMargin,
-              ),
+            ? SequentialPagesLayout(fitMode: PdfFitMode.fit, margin: pdfMargin)
+            : SequentialPagesLayout(margin: pdfMargin),
         paging: (settings.paperMode && !_paperFreeZoom)
             ? const PdfPaging(duration: Duration.zero)
             : null,
@@ -3225,8 +3268,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         textSelectionParams: PdfTextSelectionParams(
           showContextMenuAutomatically: true,
           onTextSelectionChange: (selection) {
-            final copyBlocked =
-                _document?.permissions?.allowsCopying == false;
+            final copyBlocked = _document?.permissions?.allowsCopying == false;
             final showFallbackBar = copyBlocked && selection.hasSelectedText;
             if (!mounted || showFallbackBar == _hasActivePdfSelection) return;
             setState(() => _hasActivePdfSelection = showFallbackBar);
@@ -3241,8 +3283,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         customizeContextMenuItems: (params, items) {
           if (!params.textSelectionDelegate.hasSelectedText) return;
           final strings = context.strings;
-          final box = _contentStackKey.currentContext?.findRenderObject()
-              as RenderBox?;
+          final box =
+              _contentStackKey.currentContext?.findRenderObject() as RenderBox?;
           final viewH = box?.size.height ?? MediaQuery.sizeOf(context).height;
           final anchorY = box != null && viewH > 0
               ? (box.globalToLocal(params.anchorA).dy / viewH).clamp(0.0, 1.0)
@@ -3313,8 +3355,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         onViewerReady: (document, controller) {
           if (!mounted || !identical(document, _document)) return;
           final pending = _pendingPdfPosition;
-          final target = (pending?.page ?? _page)
-              .clamp(1, _pageCount == 0 ? 1 : _pageCount);
+          final target = (pending?.page ?? _page).clamp(
+            1,
+            _pageCount == 0 ? 1 : _pageCount,
+          );
           Future<void>.delayed(const Duration(milliseconds: 120), () async {
             if (!mounted ||
                 !identical(document, _document) ||
@@ -3338,10 +3382,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 final center = denormalizePdfRect(pageRect, rect).center;
                 final zoom = controller.currentZoom;
                 if (zoom > 0) {
-                  await controller.goToPosition(documentOffset: Offset(
-                    center.dx - controller.viewSize.width / (2 * zoom),
-                    center.dy - controller.viewSize.height / (2 * zoom),
-                  ));
+                  await controller.goToPosition(
+                    documentOffset: Offset(
+                      center.dx - controller.viewSize.width / (2 * zoom),
+                      center.dy - controller.viewSize.height / (2 * zoom),
+                    ),
+                  );
                 }
               }
               if (_pendingPdfPosition == pending) {
@@ -3391,15 +3437,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         final documentWidth = layout.documentSize.width;
         if (viewWidth <= 0 || documentWidth <= 0) return;
         final fitWidthZoom = viewWidth / documentWidth;
-        final factor = zoomFactorOverride ??
+        final factor =
+            zoomFactorOverride ??
             (_reflowOnPdfTypography
                 ? _pdfVisualZoomFactor
                 : pdfZoomFactorForFontScale(fontScale ?? settings.fontScale));
         final targetZoom = (fitWidthZoom * factor)
             .clamp(pdf.minScale, pdf.maxScale)
             .toDouble();
-        if (targetZoom > 0 &&
-            (targetZoom - pdf.currentZoom).abs() > 0.001) {
+        if (targetZoom > 0 && (targetZoom - pdf.currentZoom).abs() > 0.001) {
           await pdf.setZoom(
             pdf.centerPosition,
             targetZoom,
@@ -3408,10 +3454,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
       }
       if (jumpToPage != null) {
-        await pdf.goToPage(
-          pageNumber: jumpToPage,
-          duration: effectiveDuration,
-        );
+        await pdf.goToPage(pageNumber: jumpToPage, duration: effectiveDuration);
       }
     } catch (_) {
       // The viewer may have been detached or its layout may not be ready yet.
@@ -3572,7 +3615,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       final last = _lastFixedAnchor;
       final rect = last == null ? null : _sourceRectForAnchor(last);
       final point = _reflowEntryPosition;
-      _reflowEntryAnchor = last != null &&
+      _reflowEntryAnchor =
+          last != null &&
               last.sourcePage == _page &&
               rect != null &&
               point != null &&
@@ -3621,9 +3665,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _onPdfFontScaleChanged(double value) {
     unawaited(
-      ref.read(settingsControllerProvider.notifier).setReaderTypography(
-            fontScale: value,
-          ),
+      ref
+          .read(settingsControllerProvider.notifier)
+          .setReaderTypography(fontScale: value),
     );
     if (_reflowOnPdfTypography) {
       _activateReflowFromPdfTypography();
@@ -3634,27 +3678,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   void _onPdfLineHeightChanged(double value) {
     unawaited(
-      ref.read(settingsControllerProvider.notifier).setReaderTypography(
-            lineHeight: value,
-          ),
+      ref
+          .read(settingsControllerProvider.notifier)
+          .setReaderTypography(lineHeight: value),
     );
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfFontFamilyChanged(String value) {
     unawaited(
-      ref.read(settingsControllerProvider.notifier).setReaderTypography(
-            fontFamily: value,
-          ),
+      ref
+          .read(settingsControllerProvider.notifier)
+          .setReaderTypography(fontFamily: value),
     );
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfMarginChanged(double value) {
     unawaited(
-      ref.read(settingsControllerProvider.notifier).setReaderTypography(
-            readerMargin: value,
-          ),
+      ref
+          .read(settingsControllerProvider.notifier)
+          .setReaderTypography(readerMargin: value),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _reflow) return;
@@ -3670,41 +3714,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final documentId = await _resolveDocumentId();
     if (!mounted || documentId == null) return;
     final strings = context.strings;
-    final existing = (await AdaptiveAnnotationStore.loadForDocument(
-      documentId,
-    )).where(
-      (item) =>
-          item.kind == AdaptiveAnnotationKind.bookmark &&
-          item.anchor.sourcePage == _page,
-    );
-    if (existing.isNotEmpty) {
-      for (final item in existing) {
-        await AdaptiveAnnotationStore.remove(documentId, item.id);
-      }
-      if (mounted) _showMessage(strings['adaptive_annotation_removed']);
-      return;
-    }
     final pageText = (await _ensurePageText(_page)).trim();
     if (!mounted) return;
-    final quote = pageText.isEmpty
-        ? '${strings['page']} $_page'
-        : excerptForText(pageText);
-    final annotation = AdaptiveAnnotation(
-      id: createAdaptiveAnnotationId(AdaptiveAnnotationKind.bookmark),
-      kind: AdaptiveAnnotationKind.bookmark,
-      anchor: AdaptiveAnchor(
-        blockId: 'pdf-page-$_page',
-        blockOffset: 0,
-        sourcePage: _page,
-        sourceStart: 0,
-        sourceEnd: pageText.isEmpty ? 1 : math.min(200, pageText.length),
-        quote: quote,
-      ),
-      createdAt: DateTime.now(),
-    );
     try {
-      await AdaptiveAnnotationStore.save(documentId, annotation);
-      if (mounted) _showMessage(strings['adaptive_bookmark_saved']);
+      final result = await ref.read(togglePageBookmarkProvider)(
+        documentId: documentId,
+        sourcePage: _page,
+        pageText: pageText,
+        fallbackLabel: '${strings['page']} $_page',
+      );
+      if (!mounted) return;
+      _showMessage(
+        result.status == BookmarkToggleStatus.removed
+            ? strings['adaptive_annotation_removed']
+            : strings['adaptive_bookmark_saved'],
+      );
     } catch (_) {
       if (mounted) _showMessage(strings['adaptive_annotation_save_failed']);
     }
@@ -3716,9 +3740,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final strings = context.strings;
     final settings = ref.read(settingsControllerProvider);
     final palette = ReaderPalette.of(settings.themeId);
-    final annotations = await AdaptiveAnnotationStore.loadForDocument(
-      documentId,
-    );
+    final repository = ref.read(annotationRepositoryProvider);
+    final annotations = (await repository.loadForDocument(documentId))
+        .map(toLegacyAnnotation)
+        .toList(growable: false);
     if (!mounted) return;
     await showAdaptiveAnnotationsModal(
       context: context,
@@ -3729,7 +3754,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onJump: (anchor) => unawaited(_jumpToPage(anchor.sourcePage)),
       onDelete: (annotation) async {
         try {
-          await AdaptiveAnnotationStore.remove(documentId, annotation.id);
+          await repository.remove(documentId, annotation.id);
         } catch (_) {
           if (mounted) {
             _showMessage(strings['adaptive_annotation_save_failed']);
@@ -3796,23 +3821,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
 
     final actions = AdaptiveSettingsActions(
-      updateTypography: ({
-        fontScale,
-        lineHeight,
-        paragraphSpacing,
-        readerMargin,
-        fontFamily,
-      }) {
-        unawaited(
-          ref.read(settingsControllerProvider.notifier).setReaderTypography(
-                fontScale: fontScale,
-                lineHeight: lineHeight,
-                paragraphSpacing: paragraphSpacing,
-                readerMargin: readerMargin,
-                fontFamily: fontFamily,
-              ),
-        );
-      },
+      updateTypography:
+          ({
+            fontScale,
+            lineHeight,
+            paragraphSpacing,
+            readerMargin,
+            fontFamily,
+          }) {
+            unawaited(
+              ref
+                  .read(settingsControllerProvider.notifier)
+                  .setReaderTypography(
+                    fontScale: fontScale,
+                    lineHeight: lineHeight,
+                    paragraphSpacing: paragraphSpacing,
+                    readerMargin: readerMargin,
+                    fontFamily: fontFamily,
+                  ),
+            );
+          },
       setTheme: (theme) {
         unawaited(
           ref.read(settingsControllerProvider.notifier).setTheme(theme),
@@ -4002,11 +4030,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         : 0;
     final pageLabel = (_reflow && virtualCount > 0)
         ? (fa
-            ? '${strings['page']} ${toPersianDigits('$virtualCurrent')} ${strings['of']} ${toPersianDigits('$virtualCount')} • ${strings['adaptive_original_page_chip']} ${toPersianDigits('$_page')}'
-            : '${strings['page']} $virtualCurrent ${strings['of']} $virtualCount • ${strings['adaptive_original_page_chip']} $_page')
+              ? '${strings['page']} ${toPersianDigits('$virtualCurrent')} ${strings['of']} ${toPersianDigits('$virtualCount')} • ${strings['adaptive_original_page_chip']} ${toPersianDigits('$_page')}'
+              : '${strings['page']} $virtualCurrent ${strings['of']} $virtualCount • ${strings['adaptive_original_page_chip']} $_page')
         : (fa
-            ? '${strings['page']} ${toPersianDigits('$_page')} ${strings['of']} ${toPersianDigits('$_pageCount')}'
-            : '${strings['page']} $_page ${strings['of']} $_pageCount');
+              ? '${strings['page']} ${toPersianDigits('$_page')} ${strings['of']} ${toPersianDigits('$_pageCount')}'
+              : '${strings['page']} $_page ${strings['of']} $_pageCount');
     final canGoPrev = _sessionController.canGoPrevious;
     final canGoNext = _sessionController.canGoNext;
     final hasVisualFilters =
@@ -4083,15 +4111,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     alignment: WrapAlignment.center,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: () =>
-                            unawaited(_stepFixedPdfViewport(-0.7)),
+                        onPressed: () => unawaited(_stepFixedPdfViewport(-0.7)),
                         icon: const Icon(Icons.arrow_upward_rounded, size: 18),
                         label: Text(strings['paper_mode_viewport_prev']),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () =>
-                            unawaited(_stepFixedPdfViewport(0.7)),
-                        icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                        onPressed: () => unawaited(_stepFixedPdfViewport(0.7)),
+                        icon: const Icon(
+                          Icons.arrow_downward_rounded,
+                          size: 18,
+                        ),
                         label: Text(strings['paper_mode_viewport_next']),
                       ),
                     ],
