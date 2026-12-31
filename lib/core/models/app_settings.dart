@@ -140,6 +140,7 @@ class AppSettings {
     this.ttsPreload = true,
     this.acknowledgedDictionaryNotice = false,
     this.devicePdfPromptDismissed = false,
+    this.appTourCompleted = false,
     this.librarySortMode = 'recent',
     this.libraryGroupMode = 'none',
     this.contacts = const [],
@@ -207,6 +208,7 @@ class AppSettings {
   final bool ttsPreload;
   final bool acknowledgedDictionaryNotice;
   final bool devicePdfPromptDismissed;
+  final bool appTourCompleted;
   final String librarySortMode;
   final String libraryGroupMode;
   final List<QuickContact> contacts;
@@ -250,6 +252,7 @@ class AppSettings {
     bool? ttsPreload,
     bool? acknowledgedDictionaryNotice,
     bool? devicePdfPromptDismissed,
+    bool? appTourCompleted,
     String? librarySortMode,
     String? libraryGroupMode,
     List<QuickContact>? contacts,
@@ -308,6 +311,7 @@ class AppSettings {
           acknowledgedDictionaryNotice ?? this.acknowledgedDictionaryNotice,
       devicePdfPromptDismissed:
           devicePdfPromptDismissed ?? this.devicePdfPromptDismissed,
+      appTourCompleted: appTourCompleted ?? this.appTourCompleted,
       librarySortMode: librarySortMode ?? this.librarySortMode,
       libraryGroupMode: libraryGroupMode ?? this.libraryGroupMode,
       contacts: contacts ?? this.contacts,
@@ -350,6 +354,7 @@ class AppSettings {
     'ttsPreload': ttsPreload,
     'acknowledgedDictionaryNotice': acknowledgedDictionaryNotice,
     'devicePdfPromptDismissed': devicePdfPromptDismissed,
+    'appTourCompleted': appTourCompleted,
     'librarySortMode': librarySortMode,
     'libraryGroupMode': libraryGroupMode,
     'contacts': contacts.map((c) => c.toJson()).toList(),
@@ -420,6 +425,7 @@ class AppSettings {
           json['acknowledgedDictionaryNotice'] as bool? ?? false,
       devicePdfPromptDismissed:
           json['devicePdfPromptDismissed'] as bool? ?? false,
+      appTourCompleted: json['appTourCompleted'] as bool? ?? false,
       librarySortMode: json['librarySortMode'] as String? ?? 'recent',
       libraryGroupMode: json['libraryGroupMode'] as String? ?? 'none',
       contacts: ((json['contacts'] as List?) ?? const [])

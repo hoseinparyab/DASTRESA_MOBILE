@@ -10,6 +10,7 @@ import '../../core/widgets/dastresa_logo.dart';
 import '../about/about_screen.dart';
 import '../accessibility/accessibility_preset_ui.dart';
 import '../magnifier/magnifier_screen.dart';
+import '../onboarding/app_tour_screen.dart';
 import '../settings/settings_screen.dart';
 import 'highlights_tab.dart';
 import 'home_screen.dart';
@@ -55,6 +56,17 @@ class _AppShellState extends ConsumerState<AppShell>
 
   Future<void> _initDeviceLibrary() async {
     if (!mounted) return;
+    final initialSettings = ref.read(settingsControllerProvider);
+    if (initialSettings.onboardingComplete &&
+        !initialSettings.appTourCompleted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => const AppTourScreen(),
+        ),
+      );
+      if (!mounted) return;
+    }
     await ref
         .read(deviceLibraryControllerProvider.notifier)
         .refreshStatusAndScan();
@@ -132,6 +144,15 @@ class _AppShellState extends ConsumerState<AppShell>
   void _openAbout() {
     Navigator.of(context)
         .push(MaterialPageRoute<void>(builder: (_) => const AboutScreen()));
+  }
+
+  void _openTour() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => const AppTourScreen(),
+      ),
+    );
   }
 
   Widget _buildBody({
@@ -312,6 +333,25 @@ class _AppShellState extends ConsumerState<AppShell>
             onTap: () {
               Navigator.of(context).pop();
               _openMagnifier();
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: const Icon(Icons.explore_outlined),
+            title: Text(
+              settings.language == AppLanguage.fa
+                  ? 'تور آشنایی با برنامه'
+                  : 'App tour',
+            ),
+            onTap: () {
+              Navigator.of(context).pop();
+              _openTour();
             },
           ),
         ),

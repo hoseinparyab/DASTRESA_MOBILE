@@ -9,6 +9,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../../core/widgets/dastresa_logo.dart';
+import '../onboarding/app_tour_screen.dart';
 
 /// About Dastresa page explaining app permissions, accessibility features,
 /// and linking to the official dastresa.ir website.
@@ -105,6 +106,20 @@ class AboutScreen extends ConsumerWidget {
                       strings['about_intro'],
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyLarge?.copyWith(height: 1.7),
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      key: const ValueKey('about_start_app_tour'),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          fullscreenDialog: true,
+                          builder: (_) => const AppTourScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.explore_outlined),
+                      label: Text(
+                        fa ? 'شروع تور آشنایی با برنامه' : 'Start app tour',
+                      ),
                     ),
                   ],
                 ),
