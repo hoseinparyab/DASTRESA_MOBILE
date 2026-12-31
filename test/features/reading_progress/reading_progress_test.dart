@@ -161,5 +161,56 @@ void main() {
         expect(found.remainingAfterCurrent, 13);
       },
     );
+
+    test(
+      'toggles favorite and reading queue flags and clears queue on completion',
+      () {
+        final base = ReadingProgress(
+          documentId: 'doc-shelf',
+          lastPath: '/tmp/shelf.pdf',
+          updatedAtUtc: DateTime.utc(2026, 12, 31),
+        );
+        final favQueued = base
+            .toggleFavorite(DateTime.utc(2026, 12, 31, 7, 0))
+            .toggleReadingQueue(DateTime.utc(2026, 12, 31, 7, 5));
+        expect(favQueued.isFavorite, isTrue);
+        expect(favQueued.inReadingQueue, isTrue);
+
+        final roundTrip = ReadingProgress.fromJson(favQueued.toJson());
+        expect(roundTrip?.isFavorite, isTrue);
+        expect(roundTrip?.inReadingQueue, isTrue);
+
+        final completed = favQueued.markCompleted(
+          DateTime.utc(2026, 12, 31, 8, 0),
+        );
+        expect(completed.status, ReadingStatus.completed);
+        expect(completed.isFavorite, isTrue);
+        expect(completed.inReadingQueue, isFalse);
+      },
+    );
+
+    test('toggles favorite and reading queue flags and clears queue on completion', () {
+      final base = ReadingProgress(
+        documentId: 'doc-shelf',
+        lastPath: '/tmp/shelf.pdf',
+        updatedAtUtc: DateTime.utc(2026, 12, 31),
+      );
+      final favQueued = base
+          .toggleFavorite(DateTime.utc(2026, 12, 31, 7, 0))
+          .toggleReadingQueue(DateTime.utc(2026, 12, 31, 7, 5));
+      expect(favQueued.isFavorite, isTrue);
+      expect(favQueued.inReadingQueue, isTrue);
+
+      final roundTrip = ReadingProgress.fromJson(favQueued.toJson());
+      expect(roundTrip?.isFavorite, isTrue);
+      expect(roundTrip?.inReadingQueue, isTrue);
+
+      final completed = favQueued.markCompleted(
+        DateTime.utc(2026, 12, 31, 8, 0),
+      );
+      expect(completed.status, ReadingStatus.completed);
+      expect(completed.isFavorite, isTrue);
+      expect(completed.inReadingQueue, isFalse);
+    });
   });
 }

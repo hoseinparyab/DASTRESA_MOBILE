@@ -7,12 +7,15 @@ import '../../app/providers.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
+import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
+import '../search/presentation/pages/global_search_sheet.dart';
 import '../study_analytics/domain/entities/study_models.dart';
 import '../study_analytics/presentation/pages/monthly_story_sheet.dart';
 import '../study_analytics/presentation/pages/study_history_screen.dart';
 import '../study_analytics/presentation/widgets/study_dashboard_section.dart';
+import 'highlights_tab.dart';
 
 class LibraryTab extends ConsumerStatefulWidget {
   const LibraryTab({super.key, this.onOpenMenu});
@@ -23,9 +26,12 @@ class LibraryTab extends ConsumerStatefulWidget {
   ConsumerState<LibraryTab> createState() => _LibraryTabState();
 }
 
+enum _LibraryShelf { all, queue, completed, favorites }
+
 class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  _LibraryShelf _shelf = _LibraryShelf.all;
   bool _picking = false;
 
   @override
@@ -110,6 +116,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     );
     if (choice == null || !choice.remove || !mounted) return;
     await ref.read(settingsControllerProvider.notifier).removeRecent(doc.path);
+    await PdfCoverCache.deleteForPath(doc.path);
     final docId = progress?.documentId ?? sha256Hex(doc.path);
     if (choice.deleteHistory) {
       await ref
@@ -166,6 +173,72 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       );
   }
 
+  Future<void> _toggleFavorite(
+    RecentDocument doc,
+    ReadingProgress? existing,
+    bool fa,
+  ) async {
+    final repo = ref.read(readingProgressRepositoryProvider);
+    final nowUtc = DateTime.now().toUtc();
+    final base =
+        existing ??
+        ReadingProgress(
+          documentId: sha256Hex(doc.path),
+          lastPath: doc.path,
+          lastSourcePage: doc.lastPage > 0 ? doc.lastPage : null,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: nowUtc,
+        );
+    final next = base.toggleFavorite(nowUtc);
+    await repo.save(next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            next.isFavorite
+                ? (fa ? 'به علاقه‌مندی‌ها اضافه شد.' : 'Added to favorites.')
+                : (fa ? 'از علاقه‌مندی‌ها حذف شد.' : 'Removed from favorites.'),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _toggleQueue(
+    RecentDocument doc,
+    ReadingProgress? existing,
+    bool fa,
+  ) async {
+    final repo = ref.read(readingProgressRepositoryProvider);
+    final nowUtc = DateTime.now().toUtc();
+    final base =
+        existing ??
+        ReadingProgress(
+          documentId: sha256Hex(doc.path),
+          lastPath: doc.path,
+          lastSourcePage: doc.lastPage > 0 ? doc.lastPage : null,
+          status: ReadingStatus.inProgress,
+          updatedAtUtc: nowUtc,
+        );
+    final next = base.toggleReadingQueue(nowUtc);
+    await repo.save(next);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            next.inReadingQueue
+                ? (fa ? 'به صف خواندن اضافه شد.' : 'Added to reading queue.')
+                : (fa
+                      ? 'از صف خواندن برداشته شد.'
+                      : 'Removed from reading queue.'),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
@@ -178,10 +251,30 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     ref.watch(studyAnalyticsRevisionProvider);
 
     final allDocs = settings.recentDocuments;
+    final progressByPath = <String, ReadingProgress?>{
+      for (final d in allDocs) d.path: progressRepo.findByPathSync(d.path),
+    };
+    final queueCount = allDocs
+        .where((d) => progressByPath[d.path]?.inReadingQueue == true)
+        .length;
+    final completedCount = allDocs
+        .where((d) => progressByPath[d.path]?.status == ReadingStatus.completed)
+        .length;
+    final favoriteCount = allDocs
+        .where((d) => progressByPath[d.path]?.isFavorite == true)
+        .length;
+
     final q = _query.trim().toLowerCase();
-    final docs = q.isEmpty
-        ? allDocs
-        : allDocs.where((d) => d.title.toLowerCase().contains(q)).toList();
+    final docs = allDocs.where((d) {
+      if (q.isNotEmpty && !d.title.toLowerCase().contains(q)) return false;
+      final p = progressByPath[d.path];
+      return switch (_shelf) {
+        _LibraryShelf.all => true,
+        _LibraryShelf.queue => p?.inReadingQueue == true,
+        _LibraryShelf.completed => p?.status == ReadingStatus.completed,
+        _LibraryShelf.favorites => p?.isFavorite == true,
+      };
+    }).toList();
 
     final nowLocal = DateTime.now();
     final studySettings = studyRepo.loadSettingsSync();
@@ -322,9 +415,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                     decoration: InputDecoration(
                       hintText: strings['home_search_hint'],
                       prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_query.isNotEmpty)
+                            IconButton(
                               tooltip: strings['home_search_clear'],
                               onPressed: () {
                                 _searchController.clear();
@@ -332,9 +427,70 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                               },
                               icon: const Icon(Icons.close_rounded),
                             ),
+                          IconButton(
+                            tooltip: fa
+                                ? 'جست‌وجو در متن و یادداشت‌ها'
+                                : 'Global search',
+                            onPressed: () => showGlobalSearchSheet(
+                              context,
+                              initialQuery: _query,
+                            ),
+                            icon: const Icon(Icons.manage_search_rounded),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 14),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final entry in [
+                          (
+                            _LibraryShelf.all,
+                            fa
+                                ? 'تمام کتاب‌ها (${toPersianDigits('${allDocs.length}')})'
+                                : 'All (${allDocs.length})',
+                            Icons.library_books_outlined,
+                          ),
+                          (
+                            _LibraryShelf.queue,
+                            fa
+                                ? 'در صف خواندن (${toPersianDigits('$queueCount')})'
+                                : 'Queue ($queueCount)',
+                            Icons.playlist_play_rounded,
+                          ),
+                          (
+                            _LibraryShelf.completed,
+                            fa
+                                ? 'خوانده‌شده (${toPersianDigits('$completedCount')})'
+                                : 'Completed ($completedCount)',
+                            Icons.task_alt_rounded,
+                          ),
+                          (
+                            _LibraryShelf.favorites,
+                            fa
+                                ? 'مورد علاقه (${toPersianDigits('$favoriteCount')})'
+                                : 'Favorites ($favoriteCount)',
+                            Icons.star_outline_rounded,
+                          ),
+                        ])
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            child: ChoiceChip(
+                              key: ValueKey('library_shelf_${entry.$1.name}'),
+                              avatar: Icon(entry.$3, size: 18),
+                              label: Text(entry.$2),
+                              selected: _shelf == entry.$1,
+                              onSelected: (_) =>
+                                  setState(() => _shelf = entry.$1),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 ],
               );
             }
@@ -372,11 +528,29 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             }
 
             if (docs.isEmpty) {
+              final emptyMessage = q.isNotEmpty
+                  ? strings['home_search_empty']
+                  : switch (_shelf) {
+                      _LibraryShelf.queue =>
+                        fa
+                            ? 'کتابی در صف خواندن نیست؛ با آیکون صف روی هر کتاب آن را اضافه کنید.'
+                            : 'No books in your reading queue yet.',
+                      _LibraryShelf.completed =>
+                        fa
+                            ? 'هنوز کتابی به‌عنوان خوانده‌شده علامت‌گذاری نشده است.'
+                            : 'No completed books yet.',
+                      _LibraryShelf.favorites =>
+                        fa
+                            ? 'هنوز کتابی به علاقه‌مندی‌ها اضافه نشده است.'
+                            : 'No favorite books yet.',
+                      _LibraryShelf.all => strings['home_no_recent'],
+                    };
               return Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  strings['home_search_empty'],
+                  emptyMessage,
                   textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                 ),
               );
             }
@@ -396,8 +570,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                 ? progress.positionPercent.round()
                 : null;
             final completed = progress?.status == ReadingStatus.completed;
+            final isFavorite = progress?.isFavorite == true;
+            final inQueue = progress?.inReadingQueue == true;
             final viewed = progress?.viewedPageCount ?? 0;
             final resumePage = currentPage < 1 ? 1 : currentPage;
+            final docId = progress?.documentId ?? sha256Hex(doc.path);
 
             String n(int v) => fa ? toPersianDigits('$v') : '$v';
 
@@ -418,20 +595,12 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            width: 44,
-                            height: 50,
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: theme.dividerColor),
-                            ),
-                            child: Icon(
-                              completed
-                                  ? Icons.check_circle_outline_rounded
-                                  : Icons.menu_book_outlined,
-                              color: theme.colorScheme.primary,
-                            ),
+                          PdfCoverThumbnail(
+                            path: doc.path,
+                            width: 56,
+                            height: 76,
+                            borderRadius: 10,
+                            completed: completed,
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -460,25 +629,65 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                               ],
                             ),
                           ),
-                          IconButton(
-                            tooltip: completed
-                                ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
-                                : (fa
-                                      ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
-                                      : 'Mark completed'),
-                            onPressed: () =>
-                                _toggleCompleted(doc, progress, fa),
-                            icon: Icon(
-                              completed
-                                  ? Icons.replay_rounded
-                                  : Icons.task_alt_rounded,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: strings['home_remove'],
-                            onPressed: () =>
-                                _removeRecentWithPolicy(doc, progress, fa),
-                            icon: const Icon(Icons.delete_outline_rounded),
+                          PopupMenuButton<String>(
+                            tooltip: strings['reader_menu'],
+                            onSelected: (action) {
+                              if (action == 'queue') {
+                                _toggleQueue(doc, progress, fa);
+                              } else if (action == 'completed') {
+                                _toggleCompleted(doc, progress, fa);
+                              } else if (action == 'delete') {
+                                _removeRecentWithPolicy(doc, progress, fa);
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              if (!completed)
+                                PopupMenuItem(
+                                  value: 'queue',
+                                  child: ListTile(
+                                    leading: Icon(
+                                      inQueue
+                                          ? Icons.playlist_add_check_rounded
+                                          : Icons.playlist_add_rounded,
+                                    ),
+                                    title: Text(
+                                      inQueue
+                                          ? (fa
+                                                ? 'حذف از صف خواندن'
+                                                : 'Remove from queue')
+                                          : (fa
+                                                ? 'افزودن به صف خواندن'
+                                                : 'Add to queue'),
+                                    ),
+                                  ),
+                                ),
+                              PopupMenuItem(
+                                value: 'completed',
+                                child: ListTile(
+                                  leading: Icon(
+                                    completed
+                                        ? Icons.replay_rounded
+                                        : Icons.task_alt_rounded,
+                                  ),
+                                  title: Text(
+                                    completed
+                                        ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                        : (fa
+                                              ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                              : 'Mark completed'),
+                                  ),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: ListTile(
+                                  leading: const Icon(
+                                    Icons.delete_outline_rounded,
+                                  ),
+                                  title: Text(strings['home_remove']),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -531,18 +740,109 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                         ),
                       ],
                       const SizedBox(height: 10),
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: FilledButton.tonalIcon(
-                          onPressed: () =>
-                              _openDocument(doc.path, initialPage: resumePage),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                          label: Text(
-                            progress == null && resumePage <= 1
-                                ? (fa ? 'شروع مطالعه' : 'Start reading')
-                                : (fa ? 'ادامهٔ مطالعه' : 'Resume reading'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!completed)
+                                _ShelfToggleIconButton(
+                                  key: ValueKey('library_queue_toggle_$docId'),
+                                  selected: inQueue,
+                                  tooltip: inQueue
+                                      ? (fa
+                                            ? 'حذف از صف خواندن'
+                                            : 'Remove from reading queue')
+                                      : (fa
+                                            ? 'افزودن به صف خواندن'
+                                            : 'Add to reading queue'),
+                                  icon: Icons.playlist_add_rounded,
+                                  selectedIcon:
+                                      Icons.playlist_add_check_rounded,
+                                  onPressed: () =>
+                                      _toggleQueue(doc, progress, fa),
+                                ),
+                              if (!completed) const SizedBox(width: 6),
+                              _ShelfToggleIconButton(
+                                key: ValueKey(
+                                  'library_completed_toggle_$docId',
+                                ),
+                                selected: completed,
+                                tooltip: completed
+                                    ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                    : (fa
+                                          ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                          : 'Mark completed'),
+                                icon: Icons.task_alt_rounded,
+                                selectedIcon: Icons.check_circle_rounded,
+                                onPressed: () =>
+                                    _toggleCompleted(doc, progress, fa),
+                              ),
+                              const SizedBox(width: 6),
+                              _ShelfToggleIconButton(
+                                key: ValueKey('library_favorite_toggle_$docId'),
+                                selected: isFavorite,
+                                selectedColor: const Color(0xFFF59E0B),
+                                tooltip: isFavorite
+                                    ? (fa
+                                          ? 'حذف از علاقه‌مندی‌ها'
+                                          : 'Unfavorite')
+                                    : (fa
+                                          ? 'افزودن به علاقه‌مندی‌ها'
+                                          : 'Favorite'),
+                                icon: Icons.star_outline_rounded,
+                                selectedIcon: Icons.star_rounded,
+                                onPressed: () =>
+                                    _toggleFavorite(doc, progress, fa),
+                              ),
+                            ],
                           ),
-                        ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => HighlightsTab(
+                                      initialDocumentId: docId,
+                                      showBackButton: true,
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.sticky_note_2_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  fa ? 'یادداشت‌های این کتاب' : 'Book notes',
+                                ),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: () => _openDocument(
+                                  doc.path,
+                                  initialPage: resumePage,
+                                ),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  progress == null && resumePage <= 1
+                                      ? (fa ? 'شروع مطالعه' : 'Start reading')
+                                      : (fa
+                                            ? 'ادامهٔ مطالعه'
+                                            : 'Resume reading'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -551,6 +851,66 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+class _ShelfToggleIconButton extends StatelessWidget {
+  const _ShelfToggleIconButton({
+    super.key,
+    required this.selected,
+    required this.tooltip,
+    required this.icon,
+    required this.selectedIcon,
+    required this.onPressed,
+    this.selectedColor,
+  });
+
+  final bool selected;
+  final String tooltip;
+  final IconData icon;
+  final IconData selectedIcon;
+  final VoidCallback onPressed;
+  final Color? selectedColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final activeFg = selectedColor ?? theme.colorScheme.primary;
+    final activeBg = selectedColor != null
+        ? selectedColor!.withValues(alpha: 0.16)
+        : theme.colorScheme.primaryContainer;
+
+    return Semantics(
+      toggled: selected,
+      button: true,
+      label: tooltip,
+      child: IconButton(
+        tooltip: tooltip,
+        isSelected: selected,
+        onPressed: onPressed,
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        style: IconButton.styleFrom(
+          backgroundColor: selected
+              ? activeBg
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.45,
+                ),
+          foregroundColor: selected
+              ? activeFg
+              : theme.colorScheme.onSurfaceVariant,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: selected
+                  ? activeFg.withValues(alpha: 0.5)
+                  : theme.dividerColor,
+            ),
+          ),
+        ),
+        icon: Icon(icon, size: 20),
+        selectedIcon: Icon(selectedIcon, size: 20),
       ),
     );
   }

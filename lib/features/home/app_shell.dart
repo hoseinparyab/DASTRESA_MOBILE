@@ -67,6 +67,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       children: [
         HomeScreen(
           onOpenMagnifier: _openMagnifier,
+          onOpenLibrary: () => _selectTab(1),
           onOpenSettings: () => _selectTab(3),
           onOpenHighlights: () => _selectTab(2),
           onOpenMenu: menuCallback,

@@ -28,7 +28,9 @@ import '../annotations/data/mappers/adaptive_annotation_mapper.dart';
 import '../annotations/domain/entities/document_anchor.dart';
 import '../annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../dictionary/word_meaning_overlay.dart';
+import '../reading_profiles/domain/entities/book_reading_profile.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
+import '../search/domain/persian_search_normalizer.dart';
 import '../study_analytics/domain/entities/study_models.dart';
 import '../study_analytics/domain/services/study_session_tracker.dart';
 import '../study_analytics/presentation/widgets/focus_session_bar.dart';
@@ -57,11 +59,15 @@ class ReaderScreen extends ConsumerStatefulWidget {
     required this.path,
     required this.title,
     this.initialPage = 1,
+    this.initialAnchorRects,
+    this.initialAnchorText,
   });
 
   final String path;
   final String title;
   final int initialPage;
+  final List<Rect>? initialAnchorRects;
+  final String? initialAnchorText;
 
   @override
   ConsumerState<ReaderScreen> createState() => _ReaderScreenState();
@@ -84,6 +90,7 @@ enum _ReaderMenuAction {
   summarize,
   summarizeRest,
   focusSession,
+  bookProfile,
   focusMode,
 }
 
@@ -153,6 +160,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   AdaptiveAnchor? _reflowEntryAnchor;
   AdaptiveAnchor? _lastFixedAnchor;
   ({int page, Rect? rect})? _pendingPdfPosition;
+  List<Rect> _pendingAnchorRects = const [];
+  String? _pendingAnchorText;
+  int _pulseHighlightPage = 0;
+  List<Rect> _pulseHighlightRects = const [];
+  Timer? _pulseHighlightTimer;
   static const int _maxAdaptivePageCache = 24;
 
   String? _focusText;
@@ -320,6 +332,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _ocrCache.remove(_ocrCache.keys.first);
       }
       _ocrFailedPages.remove(page);
+      final ocrText = parsed.words.map((w) => w.text).join(' ').trim();
+      if (ocrText.isNotEmpty) {
+        unawaited(
+          ref.read(searchIndexRepositoryProvider).upsertPage(
+                documentId: _documentId ?? sha256Hex(widget.path),
+                sourcePage: page,
+                text: ocrText,
+                source: 'ocr',
+              ),
+        );
+      }
       return parsed;
     } catch (_) {
       if (mounted && identical(document, _document)) {
@@ -1036,6 +1059,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
       }
     }
+    if (_pulseHighlightPage == page.pageNumber &&
+        _pulseHighlightRects.isNotEmpty) {
+      final pulseFill = Paint()
+        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.28);
+      final pulseStroke = Paint()
+        ..color = const Color(0xFF0EA5E9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6;
+      for (final rect in _pulseHighlightRects) {
+        final box = denormalizePdfRect(pageRect, rect).inflate(3);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(box, const Radius.circular(4)),
+          pulseFill,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(box, const Radius.circular(4)),
+          pulseStroke,
+        );
+      }
+    }
     if (_focusText != null &&
         _focusPage == page.pageNumber &&
         _focusNormRects.isNotEmpty) {
@@ -1391,7 +1434,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         _reflowEntryPosition = null;
         _reflowEntryAnchor = null;
         _lastFixedAnchor = null;
-        _pendingPdfPosition = null;
+        _pendingAnchorRects = widget.initialAnchorRects ?? const [];
+        _pendingAnchorText = widget.initialAnchorText;
+        final seedRect = _unionNormalizedRects(_pendingAnchorRects);
+        // Preserve the requested target page/rect before PdfViewer fires its
+        // initial layout callback so page 1 cannot clobber `_page`.
+        _pendingPdfPosition =
+            (widget.initialPage > 1 ||
+                    seedRect != null ||
+                    (_pendingAnchorText?.trim().isNotEmpty ?? false))
+                ? (page: _page, rect: seedRect)
+                : null;
         _pdfVisualZoomFactor = 1.0;
         _speechPage = 0;
         _speechBaseOffset = 0;
@@ -1419,9 +1472,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
       _scheduleInspectPage(_page);
       _rememberPosition(immediate: true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpToPage(_page, announce: false);
-      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1454,6 +1504,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _inspectTimer?.cancel();
     _hintDismissTimer?.cancel();
     _breakReminderTimer?.cancel();
+    _pulseHighlightTimer?.cancel();
     _sessionController.dispose();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _rulerFraction.dispose();
@@ -1567,6 +1618,117 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           subtitle: '${context.strings['page']} ${toPersianDigits('$next')}',
           rate: settings.speechRate,
         );
+  }
+
+  Rect? _unionNormalizedRects(List<Rect> rects) {
+    if (rects.isEmpty) return null;
+    var union = rects.first;
+    for (var i = 1; i < rects.length; i++) {
+      union = union.expandToInclude(rects[i]);
+    }
+    return union;
+  }
+
+  void _flashAnchorHighlight(int pageNumber, List<Rect> rects) {
+    if (!mounted || rects.isEmpty) return;
+    _pulseHighlightTimer?.cancel();
+    setState(() {
+      _pulseHighlightPage = pageNumber;
+      _pulseHighlightRects = rects;
+    });
+    _pulseHighlightTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() {
+        _pulseHighlightPage = 0;
+        _pulseHighlightRects = const [];
+      });
+    });
+  }
+
+  Future<List<Rect>> _resolveAnchorRectsOnPage(
+    PdfDocument document,
+    int pageNumber,
+    String anchorText,
+  ) async {
+    if (pageNumber < 1 || pageNumber > document.pages.length) return const [];
+    final cleaned = anchorText.replaceAll('…', '').trim();
+    if (cleaned.isEmpty) return const [];
+    try {
+      final raw = await _loadRawPageText(document, _rawPageTexts, pageNumber);
+      if (raw == null || raw.charRects.isEmpty || raw.fullText.isEmpty) {
+        return const [];
+      }
+      var hits = findNormalizedMatches(raw.fullText, cleaned, maxMatches: 1);
+      if (hits.isEmpty && cleaned.length > 40) {
+        hits = findNormalizedMatches(
+          raw.fullText,
+          cleaned.substring(0, 40).trim(),
+          maxMatches: 1,
+        );
+      }
+      if (hits.isEmpty && cleaned.length > 18) {
+        final words = cleaned.split(RegExp(r'\s+')).take(4).join(' ');
+        if (words.isNotEmpty) {
+          hits = findNormalizedMatches(raw.fullText, words, maxMatches: 1);
+        }
+      }
+      if (hits.isEmpty) return const [];
+      final pdfPage = document.pages[pageNumber - 1];
+      final hit = hits.first;
+      final end = hit.end.clamp(hit.start, raw.charRects.length);
+      final lines = <Rect>[];
+      Rect? current;
+      for (var i = hit.start; i < end; i++) {
+        final r = normalizePdfRect(raw.charRects[i], pdfPage);
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (current == null) {
+          current = r;
+        } else if ((r.center.dy - current.center.dy).abs() <=
+            math.max(r.height, current.height) * 0.7) {
+          current = current.expandToInclude(r);
+        } else {
+          lines.add(current);
+          current = r;
+        }
+      }
+      if (current != null) lines.add(current);
+      return lines;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _jumpToPageAndFocusAnchor(
+    int page, {
+    List<Rect>? anchorRects,
+    String? anchorText,
+  }) async {
+    await _jumpToPage(page);
+    final document = _document;
+    if (!mounted || document == null || _reflow || !_pdfController.isReady) {
+      return;
+    }
+    var rects = anchorRects ?? const <Rect>[];
+    if (rects.isEmpty && anchorText != null && anchorText.trim().isNotEmpty) {
+      rects = await _resolveAnchorRectsOnPage(document, page, anchorText);
+    }
+    if (rects.isEmpty || !mounted || !_pdfController.isReady) return;
+    final focusRect = _unionNormalizedRects(rects);
+    final layouts = _pdfController.layout.pageLayouts;
+    if (focusRect != null && page >= 1 && page <= layouts.length) {
+      final pageRect = layouts[page - 1];
+      final center = denormalizePdfRect(pageRect, focusRect).center;
+      final zoom = _pdfController.currentZoom;
+      if (zoom > 0) {
+        await _pdfController.goToPosition(
+          documentOffset: Offset(
+            center.dx - _pdfController.viewSize.width / (2 * zoom),
+            center.dy - _pdfController.viewSize.height / (2 * zoom),
+          ),
+        );
+      }
+    }
+    _flashAnchorHighlight(page, rects);
   }
 
   Future<void> _jumpToPage(int page, {bool announce = true}) async {
@@ -1704,6 +1866,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         text = pageText.fullText.trim();
       }
       if (!mounted) return text;
+      if (text.trim().isNotEmpty) {
+        unawaited(
+          ref.read(searchIndexRepositoryProvider).upsertPage(
+                documentId: _documentId ?? sha256Hex(widget.path),
+                sourcePage: page,
+                text: text,
+                source: 'text',
+              ),
+        );
+      }
       setState(() {
         _pageTexts.remove(page);
         _pageTexts[page] = text;
@@ -2349,6 +2521,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
         }
         return;
+      case _ReaderMenuAction.bookProfile:
+        await _openBookProfileDialog();
+        return;
       case _ReaderMenuAction.focusMode:
         _setChromeVisible(false);
         return;
@@ -2397,12 +2572,93 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
   }
 
+  Future<void> _openBookProfileDialog() async {
+    final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
+    final repo = ref.read(bookProfileRepositoryProvider);
+    final docId = _documentId ?? sha256Hex(widget.path);
+    final current = repo.loadSync(docId);
+    final global = ref.read(settingsControllerProvider);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(fa ? 'تنظیمات این کتاب' : 'Book reading profile'),
+        content: Text(
+          current != null && current.hasOverrides
+              ? (fa
+                  ? 'این کتاب از پروفایل اختصاصی (جدا از پیش‌فرض کلی کتاب‌ها) استفاده می‌کند.'
+                  : 'This book currently uses its own reading overrides.')
+              : (fa
+                  ? 'این کتاب از تنظیمات پیش‌فرض کتاب‌ها استفاده می‌کند. می‌توانید تنظیمات فعلی را فقط برای این کتاب ذخیره کنید.'
+                  : 'This book follows global defaults. Save current settings for this book only.'),
+        ),
+        actions: [
+          if (current != null && current.hasOverrides)
+            TextButton(
+              onPressed: () async {
+                await repo.reset(docId);
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) {
+                  setState(() {});
+                  _showMessage(
+                    fa
+                        ? 'تنظیمات این کتاب به پیش‌فرض برگشت.'
+                        : 'Book profile reset to defaults.',
+                  );
+                }
+              },
+              child: Text(fa ? 'بازگشت به پیش‌فرض' : 'Reset to default'),
+            ),
+          FilledButton(
+            onPressed: () async {
+              final next = BookReadingProfile(
+                documentId: docId,
+                fontScale: global.fontScale,
+                lineHeight: global.lineHeight,
+                paragraphSpacing: global.paragraphSpacing,
+                readerMargin: global.readerMargin,
+                readerWidthFactor: global.readerWidthFactor,
+                readerFontFamily: global.readerFontFamily,
+                themeId: global.themeId,
+                invertPdf: global.invertPdf,
+                highContrastPdf: global.highContrastPdf,
+                pdfBrightness: global.pdfBrightness,
+                pdfContrast: global.pdfContrast,
+                showReadingRuler: global.showReadingRuler,
+                paperMode: global.paperMode,
+                pdfZoomFactor: _pdfVisualZoomFactor,
+                updatedAtUtc: DateTime.now().toUtc(),
+              );
+              await repo.save(next);
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (mounted) {
+                setState(() {});
+                _showMessage(
+                  fa
+                      ? 'تنظیمات فقط برای این کتاب ذخیره شد.'
+                      : 'Saved settings for this book only.',
+                );
+              }
+            },
+            child: Text(fa ? 'فقط این کتاب' : 'Save for this book'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
     final rawSettings = ref.watch(settingsControllerProvider);
+    ref.watch(bookProfileRevisionProvider);
+    final activeDocId = _documentId ?? sha256Hex(widget.path);
+    final bookProfile =
+        ref.watch(bookProfileRepositoryProvider).loadSync(activeDocId);
+    final settingsWithBookOverrides =
+        bookProfile != null ? bookProfile.applyTo(rawSettings) : rawSettings;
     final resolved = AccessibilityResolver.resolve(
-      rawSettings,
+      settingsWithBookOverrides,
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
     ref.listen<bool>(
@@ -2673,6 +2929,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               : (fa
                                   ? 'شروع جلسه تمرکز (۲۵ دقیقه)'
                                   : 'Start focus session (25 min)'),
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: _ReaderMenuAction.bookProfile,
+                      child: ListTile(
+                        leading: const Icon(Icons.menu_book_outlined),
+                        title: Text(
+                          fa ? 'تنظیمات این کتاب' : 'Book reading profile',
                         ),
                       ),
                     ),
@@ -3447,6 +3712,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           final pending = _pendingPdfPosition;
           final target = (pending?.page ?? _page)
               .clamp(1, _pageCount == 0 ? 1 : _pageCount);
+          final anchorRects = _pendingAnchorRects;
+          final anchorText = _pendingAnchorText;
+          _pendingAnchorRects = const [];
+          _pendingAnchorText = null;
           Future<void>.delayed(const Duration(milliseconds: 120), () async {
             if (!mounted ||
                 !identical(document, _document) ||
@@ -3463,18 +3732,48 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 jumpToPage: target,
               );
               if (!mounted || _reflow || !controller.isReady) return;
+              // Ensure layout settled on target page.
+              await controller.goToPage(
+                pageNumber: target,
+                duration: Duration.zero,
+              );
+              if (!mounted || _reflow || !controller.isReady) return;
+
+              var resolvedRects = anchorRects;
+              if (resolvedRects.isEmpty &&
+                  anchorText != null &&
+                  anchorText.trim().isNotEmpty) {
+                resolvedRects = await _resolveAnchorRectsOnPage(
+                  document,
+                  target,
+                  anchorText,
+                );
+              }
+              final focusRect = pending?.rect ??
+                  _unionNormalizedRects(resolvedRects);
               final layouts = controller.layout.pageLayouts;
-              final rect = pending?.rect;
-              if (rect != null && target <= layouts.length) {
+              if (focusRect != null && target <= layouts.length) {
                 final pageRect = layouts[target - 1];
-                final center = denormalizePdfRect(pageRect, rect).center;
+                final center = denormalizePdfRect(pageRect, focusRect).center;
                 final zoom = controller.currentZoom;
                 if (zoom > 0) {
-                  await controller.goToPosition(documentOffset: Offset(
-                    center.dx - controller.viewSize.width / (2 * zoom),
-                    center.dy - controller.viewSize.height / (2 * zoom),
-                  ));
+                  await controller.goToPosition(
+                    documentOffset: Offset(
+                      center.dx - controller.viewSize.width / (2 * zoom),
+                      center.dy - controller.viewSize.height / (2 * zoom),
+                    ),
+                  );
                 }
+              }
+              if (resolvedRects.isNotEmpty) {
+                _flashAnchorHighlight(target, resolvedRects);
+              }
+              if (mounted) {
+                setState(() => _page = target);
+                _sessionController.sync(
+                  currentSourcePage: target,
+                  totalSourcePages: _pageCount,
+                );
               }
               if (_pendingPdfPosition == pending) {
                 _pendingPdfPosition = null;
@@ -3839,7 +4138,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       palette: palette,
       strings: strings,
       fa: settings.language == AppLanguage.fa,
-      onJump: (anchor) => unawaited(_jumpToPage(anchor.sourcePage)),
+      onJump: (anchor) => unawaited(
+        _jumpToPageAndFocusAnchor(
+          anchor.sourcePage,
+          anchorText: anchor.quote,
+        ),
+      ),
       onDelete: (annotation) async {
         try {
           await repository.remove(documentId, annotation.id);
