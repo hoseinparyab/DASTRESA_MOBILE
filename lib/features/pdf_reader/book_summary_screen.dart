@@ -188,118 +188,153 @@ class BookSummaryScreen extends ConsumerWidget {
           children: [
             // Hero cover + title + category + quick shelf toggles
             Container(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 color: theme.colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: theme.dividerColor),
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  PdfCoverThumbnail(
-                    path: path,
-                    width: 88,
-                    height: 122,
-                    borderRadius: 12,
-                    completed: completed,
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          displayTitle,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            height: 1.3,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            _InfoPill(
-                              label: statusLabel,
-                              icon: completed
-                                  ? Icons.task_alt_rounded
-                                  : inQueue
-                                  ? Icons.playlist_play_rounded
-                                  : Icons.menu_book_outlined,
-                              highlighted: completed || inQueue,
-                            ),
-                            if (category != BookCategory.other)
-                              _InfoPill(
-                                label: category.shortLabel(fa),
-                                icon: Icons.auto_awesome_outlined,
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            if (!completed)
-                              _QuickActionIcon(
-                                key: const ValueKey('summary_queue_toggle'),
-                                selected: inQueue,
-                                tooltip: inQueue
-                                    ? (fa
-                                          ? 'حذف از صف خواندن'
-                                          : 'Remove from queue')
-                                    : (fa
-                                          ? 'افزودن به صف خواندن'
-                                          : 'Add to queue'),
-                                icon: Icons.playlist_add_rounded,
-                                selectedIcon: Icons.playlist_add_check_rounded,
-                                onPressed: () => saveFlag(
-                                  (b) => b.toggleReadingQueue(
-                                    DateTime.now().toUtc(),
-                                  ),
-                                ),
-                              ),
-                            _QuickActionIcon(
-                              key: const ValueKey('summary_completed_toggle'),
-                              selected: completed,
-                              tooltip: completed
-                                  ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
-                                  : (fa
-                                        ? 'ثبت به‌عنوان خوانده‌شده'
-                                        : 'Mark completed'),
-                              icon: Icons.task_alt_rounded,
-                              selectedIcon: Icons.check_circle_rounded,
-                              onPressed: () => saveFlag(
-                                (b) => completed
-                                    ? b.reopen(DateTime.now().toUtc())
-                                    : b.markCompleted(DateTime.now().toUtc()),
-                              ),
-                            ),
-                            _QuickActionIcon(
-                              key: const ValueKey('summary_favorite_toggle'),
-                              selected: isFavorite,
-                              selectedColor: const Color(0xFFF59E0B),
-                              tooltip: isFavorite
-                                  ? (fa ? 'حذف از علاقه‌مندی‌ها' : 'Unfavorite')
-                                  : (fa
-                                        ? 'افزودن به علاقه‌مندی‌ها'
-                                        : 'Favorite'),
-                              icon: Icons.star_outline_rounded,
-                              selectedIcon: Icons.star_rounded,
-                              onPressed: () => saveFlag(
-                                (b) => b.toggleFavorite(DateTime.now().toUtc()),
-                              ),
-                            ),
-                          ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isWide = constraints.maxWidth >= 500;
+                  final coverWidget = DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.14),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
                         ),
                       ],
                     ),
-                  ),
-                ],
+                    child: PdfCoverThumbnail(
+                      path: path,
+                      width: isWide ? 168 : 180,
+                      height: isWide ? 234 : 252,
+                      borderRadius: 16,
+                      completed: completed,
+                    ),
+                  );
+                  final detailsWidget = Column(
+                    crossAxisAlignment: isWide
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        displayTitle,
+                        textAlign: isWide ? TextAlign.start : TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          height: 1.3,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: isWide
+                            ? WrapAlignment.start
+                            : WrapAlignment.center,
+                        children: [
+                          _InfoPill(
+                            label: statusLabel,
+                            icon: completed
+                                ? Icons.task_alt_rounded
+                                : inQueue
+                                ? Icons.playlist_play_rounded
+                                : Icons.menu_book_outlined,
+                            highlighted: completed || inQueue,
+                          ),
+                          if (category != BookCategory.other)
+                            _InfoPill(
+                              label: category.shortLabel(fa),
+                              icon: Icons.auto_awesome_outlined,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: isWide
+                            ? WrapAlignment.start
+                            : WrapAlignment.center,
+                        children: [
+                          if (!completed)
+                            _QuickActionIcon(
+                              key: const ValueKey('summary_queue_toggle'),
+                              selected: inQueue,
+                              tooltip: inQueue
+                                  ? (fa
+                                        ? 'حذف از صف خواندن'
+                                        : 'Remove from queue')
+                                  : (fa
+                                        ? 'افزودن به صف خواندن'
+                                        : 'Add to queue'),
+                              icon: Icons.playlist_add_rounded,
+                              selectedIcon: Icons.playlist_add_check_rounded,
+                              onPressed: () => saveFlag(
+                                (b) => b.toggleReadingQueue(
+                                  DateTime.now().toUtc(),
+                                ),
+                              ),
+                            ),
+                          _QuickActionIcon(
+                            key: const ValueKey('summary_completed_toggle'),
+                            selected: completed,
+                            tooltip: completed
+                                ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                : (fa
+                                      ? 'ثبت به‌عنوان خوانده‌شده'
+                                      : 'Mark completed'),
+                            icon: Icons.task_alt_rounded,
+                            selectedIcon: Icons.check_circle_rounded,
+                            onPressed: () => saveFlag(
+                              (b) => completed
+                                  ? b.reopen(DateTime.now().toUtc())
+                                  : b.markCompleted(DateTime.now().toUtc()),
+                            ),
+                          ),
+                          _QuickActionIcon(
+                            key: const ValueKey('summary_favorite_toggle'),
+                            selected: isFavorite,
+                            selectedColor: const Color(0xFFF59E0B),
+                            tooltip: isFavorite
+                                ? (fa ? 'حذف از علاقه‌مندی‌ها' : 'Unfavorite')
+                                : (fa ? 'افزودن به علاقه‌مندی‌ها' : 'Favorite'),
+                            icon: Icons.star_outline_rounded,
+                            selectedIcon: Icons.star_rounded,
+                            onPressed: () => saveFlag(
+                              (b) => b.toggleFavorite(DateTime.now().toUtc()),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+
+                  if (!isWide) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(child: coverWidget),
+                        const SizedBox(height: 18),
+                        detailsWidget,
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      coverWidget,
+                      const SizedBox(width: 22),
+                      Expanded(child: detailsWidget),
+                    ],
+                  );
+                },
               ),
             ),
             const SizedBox(height: 16),

@@ -17,9 +17,9 @@ class PdfCoverCache {
   PdfCoverCache._();
 
   static const int _maxConcurrentRenders = 2;
-  static const int _targetWidth = 220;
-  static const int _maxDimension = 360;
-  static const int _maxPixels = 160000;
+  static const int _targetWidth = 420;
+  static const int _maxDimension = 680;
+  static const int _maxPixels = 480000;
 
   static int _activeRenders = 0;
   static final List<Completer<void>> _waiters = [];
@@ -50,7 +50,7 @@ class PdfCoverCache {
     final dir = await _resolveDir();
     if (dir == null) return null;
 
-    final fileName = '${sha256Hex(path)}.png';
+    final fileName = '${sha256Hex(path)}_v2.png';
     final target = File('${dir.path}${Platform.pathSeparator}$fileName');
     if (target.existsSync() && target.lengthSync() > 100) {
       return target;
@@ -181,12 +181,13 @@ class PdfCoverCache {
     _failedPaths.remove(path);
     final dir = await _resolveDir();
     if (dir == null) return;
-    final target = File(
-      '${dir.path}${Platform.pathSeparator}${sha256Hex(path)}.png',
-    );
-    try {
-      if (target.existsSync()) await target.delete();
-    } catch (_) {}
+    final hash = sha256Hex(path);
+    for (final suffix in const ['_v2.png', '.png']) {
+      final target = File('${dir.path}${Platform.pathSeparator}$hash$suffix');
+      try {
+        if (target.existsSync()) await target.delete();
+      } catch (_) {}
+    }
   }
 }
 
