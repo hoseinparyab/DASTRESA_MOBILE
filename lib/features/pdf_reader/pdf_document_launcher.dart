@@ -6,6 +6,7 @@ import '../../app/localization/app_strings.dart';
 import '../../app/providers.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/security/pdf_file_guard.dart';
+import 'book_summary_screen.dart';
 import 'reader_screen.dart';
 
 /// Shared application coordinator for picking, opening, and managing PDF documents.
@@ -45,7 +46,9 @@ class PdfDocumentLauncher {
     }
   }
 
-  /// Validates the target PDF at the trust boundary and pushes [ReaderScreen].
+  /// Validates the target PDF at the trust boundary and opens
+  /// [BookSummaryScreen] before launching [ReaderScreen] (unless jumping
+  /// directly to a highlight anchor or [skipSummary] is true).
   static Future<void> openDocument(
     BuildContext context, {
     required String path,
@@ -53,6 +56,7 @@ class PdfDocumentLauncher {
     List<Rect>? initialAnchorRects,
     String? initialAnchorText,
     bool showOpenedBanner = false,
+    bool skipSummary = false,
   }) async {
     final strings = context.strings;
     final validation = await PdfFileGuard.validateLocalFile(path);
@@ -62,18 +66,27 @@ class PdfDocumentLauncher {
       return;
     }
     final name = validation.sanitizedTitle;
-    if (showOpenedBanner) {
+    final hasAnchorJump =
+        (initialAnchorRects != null && initialAnchorRects.isNotEmpty) ||
+        (initialAnchorText != null && initialAnchorText.trim().isNotEmpty);
+    if (showOpenedBanner && (skipSummary || hasAnchorJump)) {
       _showMessage(context, '${strings['home_file_opened']} $name');
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(
-          path: path,
-          title: name,
-          initialPage: initialPage,
-          initialAnchorRects: initialAnchorRects,
-          initialAnchorText: initialAnchorText,
-        ),
+        builder: (_) => (skipSummary || hasAnchorJump)
+            ? ReaderScreen(
+                path: path,
+                title: name,
+                initialPage: initialPage,
+                initialAnchorRects: initialAnchorRects,
+                initialAnchorText: initialAnchorText,
+              )
+            : BookSummaryScreen(
+                path: path,
+                title: name,
+                initialPage: initialPage,
+              ),
       ),
     );
   }
