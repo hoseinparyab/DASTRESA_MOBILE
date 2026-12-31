@@ -140,6 +140,8 @@ class AppSettings {
     this.ttsPreload = true,
     this.acknowledgedDictionaryNotice = false,
     this.devicePdfPromptDismissed = false,
+    this.librarySortMode = 'recent',
+    this.libraryGroupMode = 'none',
     this.contacts = const [],
     this.recentDocuments = const [],
   });
@@ -205,6 +207,8 @@ class AppSettings {
   final bool ttsPreload;
   final bool acknowledgedDictionaryNotice;
   final bool devicePdfPromptDismissed;
+  final String librarySortMode;
+  final String libraryGroupMode;
   final List<QuickContact> contacts;
   final List<RecentDocument> recentDocuments;
 
@@ -246,6 +250,8 @@ class AppSettings {
     bool? ttsPreload,
     bool? acknowledgedDictionaryNotice,
     bool? devicePdfPromptDismissed,
+    String? librarySortMode,
+    String? libraryGroupMode,
     List<QuickContact>? contacts,
     List<RecentDocument>? recentDocuments,
   }) {
@@ -302,6 +308,8 @@ class AppSettings {
           acknowledgedDictionaryNotice ?? this.acknowledgedDictionaryNotice,
       devicePdfPromptDismissed:
           devicePdfPromptDismissed ?? this.devicePdfPromptDismissed,
+      librarySortMode: librarySortMode ?? this.librarySortMode,
+      libraryGroupMode: libraryGroupMode ?? this.libraryGroupMode,
       contacts: contacts ?? this.contacts,
       recentDocuments: recentDocuments ?? this.recentDocuments,
     );
@@ -342,6 +350,8 @@ class AppSettings {
     'ttsPreload': ttsPreload,
     'acknowledgedDictionaryNotice': acknowledgedDictionaryNotice,
     'devicePdfPromptDismissed': devicePdfPromptDismissed,
+    'librarySortMode': librarySortMode,
+    'libraryGroupMode': libraryGroupMode,
     'contacts': contacts.map((c) => c.toJson()).toList(),
     'recentDocuments': recentDocuments.map((d) => d.toJson()).toList(),
   };
@@ -410,6 +420,8 @@ class AppSettings {
           json['acknowledgedDictionaryNotice'] as bool? ?? false,
       devicePdfPromptDismissed:
           json['devicePdfPromptDismissed'] as bool? ?? false,
+      librarySortMode: json['librarySortMode'] as String? ?? 'recent',
+      libraryGroupMode: json['libraryGroupMode'] as String? ?? 'none',
       contacts: ((json['contacts'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => QuickContact.fromJson(e.cast<String, dynamic>()))

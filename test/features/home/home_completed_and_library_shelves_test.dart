@@ -487,6 +487,17 @@ void main() {
       expect(find.byKey(const ValueKey('home_mark_completed')), findsOneWidget);
       expect(find.text('نکتهٔ کتاب اول'), findsOneWidget);
 
+      // Explicitly checking off the book as completed clears Home's highlight
+      // preview (waiting for the next book) without deleting stored quotes.
+      await tester.tap(find.byKey(const ValueKey('home_mark_completed')));
+      await tester.pumpAndSettle();
+      expect(find.text('نکتهٔ کتاب اول'), findsNothing);
+      expect(
+        find.textContaining('با شروع کتاب جدید، گزیده‌های آن همین‌جا'),
+        findsOneWidget,
+      );
+      expect(find.text('همه گزیده‌ها'), findsOneWidget);
+
       // Selecting Book B makes it the active book; Book A's quotes MUST NOT
       // leak into Book B's highlights section.
       await settingsController.rememberDocument(

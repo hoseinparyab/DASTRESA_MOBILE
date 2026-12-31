@@ -283,6 +283,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           (p.hasKnownPageCount && p.remainingAfterCurrent == 0);
     }
 
+    final heroMarkedCompleted = heroProgress?.status == ReadingStatus.completed;
     final heroFinished = isFinished(heroProgress);
 
     // Pick next unfinished book when active book is completed or at 100%,
@@ -314,9 +315,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    // Strictly scope Home highlights to the currently active book so switching
-    // books immediately replaces the quotes/notes shown on Home.
-    final currentBookHighlights = heroDoc == null
+    // Strictly scope Home highlights to the currently active book; once the
+    // active book is explicitly checked off as completed, clear the Home
+    // preview so it waits for highlights from the next book (saved quotes
+    // stay intact in HighlightsTab).
+    final currentBookHighlights = heroMarkedCompleted
+        ? const <SavedQuoteEntry>[]
+        : heroDoc == null
         ? highlights
         : highlights
               .where((item) {
@@ -574,7 +579,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        heroTitle != null
+                        heroMarkedCompleted
+                            ? (fa
+                                  ? 'این کتاب خوانده شده است؛ با شروع کتاب جدید، گزیده‌های آن همین‌جا نمایش داده می‌شوند.'
+                                  : 'This book is marked completed. Start a new book to see its highlights here.')
+                            : heroTitle != null
                             ? (fa
                                   ? 'هنوز گزیده‌ای برای «$heroTitle» ثبت نکرده‌اید. در کتاب متن را انتخاب کنید یا هایلایت بزنید تا همین‌جا نمایش داده شود.'
                                   : 'No highlights saved for "$heroTitle" yet. Select or highlight text inside it to see them here.')

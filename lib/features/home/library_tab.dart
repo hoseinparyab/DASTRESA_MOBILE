@@ -8,6 +8,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
 import '../device_library/device_pdf_service.dart';
+import '../device_library/smart_book_classifier.dart';
 import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
@@ -33,6 +34,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   _LibraryShelf _shelf = _LibraryShelf.all;
+  BookCategory? _selectedCategory;
   bool _picking = false;
 
   @override
@@ -240,6 +242,146 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       );
   }
 
+  Future<void> _showSortAndGroupSheet({
+    required LibrarySortMode currentSort,
+    required LibraryGroupMode currentGroup,
+    required bool fa,
+  }) async {
+    final controller = ref.read(settingsControllerProvider.notifier);
+    var selectedSort = currentSort;
+    var selectedGroup = currentGroup;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final theme = Theme.of(context);
+          IconData sortIcon(LibrarySortMode mode) => switch (mode) {
+            LibrarySortMode.recent => Icons.schedule_rounded,
+            LibrarySortMode.titleAsc => Icons.sort_by_alpha_rounded,
+            LibrarySortMode.progressDesc => Icons.trending_up_rounded,
+            LibrarySortMode.remainingAsc => Icons.hourglass_bottom_rounded,
+            LibrarySortMode.sizeDesc => Icons.storage_rounded,
+            LibrarySortMode.category => Icons.auto_awesome_outlined,
+          };
+          IconData groupIcon(LibraryGroupMode mode) => switch (mode) {
+            LibraryGroupMode.none => Icons.view_list_rounded,
+            LibraryGroupMode.smartCategory => Icons.category_outlined,
+            LibraryGroupMode.folder => Icons.folder_outlined,
+            LibraryGroupMode.status => Icons.layers_outlined,
+          };
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    fa
+                        ? 'مرتب‌سازی و دسته‌بندی هوشمند'
+                        : 'Sort & Smart Categories',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    fa
+                        ? 'دسته‌بندی هوشمند به‌صورت آفلاین و بر اساس عنوان و پوشهٔ فایل انجام می‌شود.'
+                        : 'Smart categories are computed offline from file titles and folders.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    fa ? 'مرتب‌سازی بر اساس' : 'Sort by',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final mode in LibrarySortMode.values)
+                    ListTile(
+                      key: ValueKey('library_sort_option_${mode.name}'),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      selected: selectedSort == mode,
+                      selectedTileColor: theme.colorScheme.primaryContainer
+                          .withValues(alpha: 0.45),
+                      leading: Icon(sortIcon(mode)),
+                      title: Text(mode.label(fa)),
+                      trailing: selectedSort == mode
+                          ? Icon(
+                              Icons.check_rounded,
+                              color: theme.colorScheme.primary,
+                            )
+                          : null,
+                      onTap: () {
+                        setModalState(() => selectedSort = mode);
+                        controller.patch(
+                          (s) => s.copyWith(librarySortMode: mode.name),
+                        );
+                      },
+                    ),
+                  const Divider(height: 24),
+                  Text(
+                    fa ? 'دسته‌بندی و نمایش' : 'Group by',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final mode in LibraryGroupMode.values)
+                    ListTile(
+                      key: ValueKey('library_group_option_${mode.name}'),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      selected: selectedGroup == mode,
+                      selectedTileColor: theme.colorScheme.primaryContainer
+                          .withValues(alpha: 0.45),
+                      leading: Icon(groupIcon(mode)),
+                      title: Text(mode.label(fa)),
+                      trailing: selectedGroup == mode
+                          ? Icon(
+                              Icons.check_rounded,
+                              color: theme.colorScheme.primary,
+                            )
+                          : null,
+                      onTap: () {
+                        setModalState(() => selectedGroup = mode);
+                        if (mode != LibraryGroupMode.smartCategory &&
+                            selectedSort != LibrarySortMode.category) {
+                          setState(() => _selectedCategory = null);
+                        }
+                        controller.patch(
+                          (s) => s.copyWith(libraryGroupMode: mode.name),
+                        );
+                      },
+                    ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: Text(fa ? 'تأیید و بستن' : 'Done'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = context.strings;
@@ -286,6 +428,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
         .length;
 
     final q = _query.trim().toLowerCase();
+    final sortMode = LibrarySortMode.fromKey(settings.librarySortMode);
+    final groupMode = LibraryGroupMode.fromKey(settings.libraryGroupMode);
     final activeShelf =
         (_shelf == _LibraryShelf.device && !deviceState.hasPermission)
         ? _LibraryShelf.all
@@ -293,7 +437,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final sourceForShelf = activeShelf == _LibraryShelf.device
         ? deviceAsDocs
         : allDocs;
-    final docs = sourceForShelf.where((d) {
+    final shelfFiltered = sourceForShelf.where((d) {
       final folder = deviceFilesByPath[d.path]?.folder.toLowerCase() ?? '';
       if (q.isNotEmpty &&
           !d.title.toLowerCase().contains(q) &&
@@ -309,6 +453,71 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
         _LibraryShelf.favorites => p?.isFavorite == true,
       };
     }).toList();
+
+    final categoryCounts = <BookCategory, int>{};
+    for (final d in shelfFiltered) {
+      final cat = classifyBook(
+        title: d.title,
+        folder: deviceFilesByPath[d.path]?.folder ?? '',
+      );
+      categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
+    }
+    final sortedCategories = categoryCounts.entries.toList()
+      ..sort((a, b) {
+        if (a.key == BookCategory.other && b.key != BookCategory.other) {
+          return 1;
+        }
+        if (b.key == BookCategory.other && a.key != BookCategory.other) {
+          return -1;
+        }
+        final cmp = b.value.compareTo(a.value);
+        return cmp != 0 ? cmp : a.key.label(fa).compareTo(b.key.label(fa));
+      });
+    final effectiveSelectedCategory =
+        (_selectedCategory != null &&
+            categoryCounts.containsKey(_selectedCategory))
+        ? _selectedCategory
+        : null;
+    final filteredDocs = effectiveSelectedCategory == null
+        ? shelfFiltered
+        : shelfFiltered
+              .where(
+                (d) =>
+                    classifyBook(
+                      title: d.title,
+                      folder: deviceFilesByPath[d.path]?.folder ?? '',
+                    ) ==
+                    effectiveSelectedCategory,
+              )
+              .toList();
+    final docs = sortLibraryDocuments(
+      filteredDocs,
+      sortMode: sortMode,
+      progressByPath: progressByPath,
+      deviceByPath: deviceFilesByPath,
+      fa: fa,
+    );
+    final sections = groupLibraryDocuments(
+      docs,
+      groupMode: groupMode,
+      progressByPath: progressByPath,
+      deviceByPath: deviceFilesByPath,
+      fa: fa,
+    );
+    final listRows = <Object>[];
+    if (allDocs.isNotEmpty && docs.isNotEmpty) {
+      for (final section in sections) {
+        if (groupMode != LibraryGroupMode.none) {
+          listRows.add(section);
+        }
+        listRows.addAll(section.docs);
+      }
+    }
+    final showCategoryChips =
+        sortedCategories.isNotEmpty &&
+        (groupMode == LibraryGroupMode.smartCategory ||
+            sortMode == LibrarySortMode.category ||
+            effectiveSelectedCategory != null);
 
     final nowLocal = DateTime.now();
     final studySettings = studyRepo.loadSettingsSync();
@@ -343,7 +552,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       body: SafeArea(
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
-          itemCount: (allDocs.isEmpty || docs.isEmpty) ? 2 : docs.length + 1,
+          itemCount: (allDocs.isEmpty || docs.isEmpty)
+              ? 2
+              : listRows.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) {
               return Column(
@@ -616,6 +827,96 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('library_sort_button'),
+                        onPressed: () => _showSortAndGroupSheet(
+                          currentSort: sortMode,
+                          currentGroup: groupMode,
+                          fa: fa,
+                        ),
+                        icon: const Icon(Icons.sort_rounded, size: 18),
+                        label: Text(
+                          fa
+                              ? 'مرتب‌سازی: ${sortMode.label(fa)}'
+                              : 'Sort: ${sortMode.label(fa)}',
+                        ),
+                      ),
+                      FilterChip(
+                        key: const ValueKey('library_smart_group_chip'),
+                        avatar: const Icon(
+                          Icons.auto_awesome_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          fa ? 'دسته‌بندی هوشمند' : 'Smart categories',
+                        ),
+                        selected: groupMode == LibraryGroupMode.smartCategory,
+                        onSelected: (selected) {
+                          if (!selected) {
+                            setState(() => _selectedCategory = null);
+                          }
+                          ref
+                              .read(settingsControllerProvider.notifier)
+                              .patch(
+                                (s) => s.copyWith(
+                                  libraryGroupMode: selected
+                                      ? LibraryGroupMode.smartCategory.name
+                                      : LibraryGroupMode.none.name,
+                                ),
+                              );
+                        },
+                      ),
+                    ],
+                  ),
+                  if (showCategoryChips) ...[
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 8),
+                            child: ChoiceChip(
+                              key: const ValueKey('library_category_all'),
+                              label: Text(
+                                fa
+                                    ? 'همه موضوع‌ها (${toPersianDigits('${shelfFiltered.length}')})'
+                                    : 'All topics (${shelfFiltered.length})',
+                              ),
+                              selected: effectiveSelectedCategory == null,
+                              onSelected: (_) =>
+                                  setState(() => _selectedCategory = null),
+                            ),
+                          ),
+                          for (final catEntry in sortedCategories)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 8),
+                              child: ChoiceChip(
+                                key: ValueKey(
+                                  'library_category_${catEntry.key.name}',
+                                ),
+                                label: Text(
+                                  fa
+                                      ? '${catEntry.key.label(fa)} (${toPersianDigits('${catEntry.value}')})'
+                                      : '${catEntry.key.label(fa)} (${catEntry.value})',
+                                ),
+                                selected:
+                                    effectiveSelectedCategory == catEntry.key,
+                                onSelected: (_) => setState(
+                                  () => _selectedCategory = catEntry.key,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                 ],
               );
@@ -689,9 +990,53 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
               );
             }
 
-            final doc = docs[index - 1];
+            final row = listRows[index - 1];
+            if (row is LibrarySection) {
+              return Padding(
+                padding: EdgeInsets.only(top: index == 1 ? 2 : 12, bottom: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      groupMode == LibraryGroupMode.folder
+                          ? Icons.folder_outlined
+                          : groupMode == LibraryGroupMode.status
+                          ? Icons.layers_outlined
+                          : Icons.category_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        row.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      fa
+                          ? '${toPersianDigits('${row.docs.length}')} مورد'
+                          : '${row.docs.length}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            final doc = row as RecentDocument;
             final isRecent = recentPaths.contains(doc.path);
             final deviceMeta = deviceFilesByPath[doc.path];
+            final bookCategory = classifyBook(
+              title: doc.title,
+              folder: deviceMeta?.folder ?? '',
+            );
             final progress = progressRepo.findByPathSync(doc.path);
             final displayTitle = doc.title.replaceAll(
               RegExp(r'\.pdf$', caseSensitive: false),
@@ -783,6 +1128,33 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall,
                                 ),
+                                if (bookCategory != BookCategory.other ||
+                                    groupMode ==
+                                        LibraryGroupMode.smartCategory ||
+                                    sortMode == LibrarySortMode.category) ...[
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primaryContainer
+                                          .withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      bookCategory.label(fa),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
