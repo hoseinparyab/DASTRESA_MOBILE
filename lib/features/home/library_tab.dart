@@ -7,6 +7,7 @@ import '../../app/providers.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/utils/hash_utils.dart';
 import '../../core/utils/persian_text.dart';
+import '../device_library/device_pdf_service.dart';
 import '../pdf_reader/pdf_cover_thumbnail.dart';
 import '../pdf_reader/pdf_document_launcher.dart';
 import '../reading_progress/domain/entities/reading_progress.dart';
@@ -26,7 +27,7 @@ class LibraryTab extends ConsumerStatefulWidget {
   ConsumerState<LibraryTab> createState() => _LibraryTabState();
 }
 
-enum _LibraryShelf { all, queue, completed, favorites }
+enum _LibraryShelf { all, device, queue, completed, favorites }
 
 class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
@@ -247,10 +248,30 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final theme = Theme.of(context);
     final progressRepo = ref.watch(readingProgressRepositoryProvider);
     final studyRepo = ref.watch(studyAnalyticsRepositoryProvider);
+    final deviceState = ref.watch(deviceLibraryControllerProvider);
     ref.watch(readingProgressRevisionProvider);
     ref.watch(studyAnalyticsRevisionProvider);
 
-    final allDocs = settings.recentDocuments;
+    final recentDocs = settings.recentDocuments;
+    final recentPaths = <String>{for (final d in recentDocs) d.path};
+    final deviceFilesByPath = <String, DevicePdfEntry>{
+      for (final f in deviceState.files) f.path: f,
+    };
+    final deviceAsDocs = <RecentDocument>[
+      for (final f in deviceState.files)
+        RecentDocument(
+          path: f.path,
+          title: f.title,
+          lastPage: 1,
+          lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(f.modifiedMs),
+        ),
+    ];
+    final combinedAllDocs = <RecentDocument>[
+      ...recentDocs,
+      for (final d in deviceAsDocs)
+        if (!recentPaths.contains(d.path)) d,
+    ];
+    final allDocs = combinedAllDocs;
     final progressByPath = <String, ReadingProgress?>{
       for (final d in allDocs) d.path: progressRepo.findByPathSync(d.path),
     };
@@ -265,11 +286,24 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
         .length;
 
     final q = _query.trim().toLowerCase();
-    final docs = allDocs.where((d) {
-      if (q.isNotEmpty && !d.title.toLowerCase().contains(q)) return false;
+    final activeShelf =
+        (_shelf == _LibraryShelf.device && !deviceState.hasPermission)
+        ? _LibraryShelf.all
+        : _shelf;
+    final sourceForShelf = activeShelf == _LibraryShelf.device
+        ? deviceAsDocs
+        : allDocs;
+    final docs = sourceForShelf.where((d) {
+      final folder = deviceFilesByPath[d.path]?.folder.toLowerCase() ?? '';
+      if (q.isNotEmpty &&
+          !d.title.toLowerCase().contains(q) &&
+          !folder.contains(q)) {
+        return false;
+      }
       final p = progressByPath[d.path];
-      return switch (_shelf) {
+      return switch (activeShelf) {
         _LibraryShelf.all => true,
+        _LibraryShelf.device => true,
         _LibraryShelf.queue => p?.inReadingQueue == true,
         _LibraryShelf.completed => p?.status == ReadingStatus.completed,
         _LibraryShelf.favorites => p?.isFavorite == true,
@@ -340,6 +374,29 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                               ),
                             ),
                           ),
+                          if (deviceState.hasPermission)
+                            IconButton(
+                              tooltip: fa
+                                  ? 'بازخوانی PDFهای دستگاه'
+                                  : 'Rescan device PDFs',
+                              onPressed: deviceState.scanning
+                                  ? null
+                                  : () => ref
+                                        .read(
+                                          deviceLibraryControllerProvider
+                                              .notifier,
+                                        )
+                                        .refreshStatusAndScan(forceScan: true),
+                              icon: deviceState.scanning
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.refresh_rounded),
+                            ),
                         ],
                       );
 
@@ -442,6 +499,67 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  if (deviceState.supported &&
+                      deviceState.checked &&
+                      !deviceState.hasPermission) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.35,
+                          ),
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 10,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.folder_copy_outlined,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    fa
+                                        ? 'برای نمایش خودکار همهٔ PDFهای دستگاه، دسترسی فایل را فعال کنید؛ یا با «باز کردن PDF» فایل‌ها را یکی‌یکی انتخاب کنید.'
+                                        : 'Allow file access to list all device PDFs automatically, or keep opening PDFs one by one.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('library_grant_storage_access'),
+                            onPressed: () => ref
+                                .read(deviceLibraryControllerProvider.notifier)
+                                .requestPermissionAndScan(),
+                            icon: const Icon(
+                              Icons.folder_open_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              fa ? 'فعال‌سازی دسترسی' : 'Allow access',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -454,6 +572,14 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                                 : 'All (${allDocs.length})',
                             Icons.library_books_outlined,
                           ),
+                          if (deviceState.hasPermission)
+                            (
+                              _LibraryShelf.device,
+                              fa
+                                  ? 'روی دستگاه (${toPersianDigits('${deviceState.files.length}')})'
+                                  : 'On device (${deviceState.files.length})',
+                              Icons.folder_outlined,
+                            ),
                           (
                             _LibraryShelf.queue,
                             fa
@@ -482,7 +608,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                               key: ValueKey('library_shelf_${entry.$1.name}'),
                               avatar: Icon(entry.$3, size: 18),
                               label: Text(entry.$2),
-                              selected: _shelf == entry.$1,
+                              selected: activeShelf == entry.$1,
                               onSelected: (_) =>
                                   setState(() => _shelf = entry.$1),
                             ),
@@ -530,7 +656,15 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             if (docs.isEmpty) {
               final emptyMessage = q.isNotEmpty
                   ? strings['home_search_empty']
-                  : switch (_shelf) {
+                  : switch (activeShelf) {
+                      _LibraryShelf.device =>
+                        deviceState.scanning
+                            ? (fa
+                                  ? 'در حال جست‌وجوی PDFهای دستگاه…'
+                                  : 'Scanning device PDFs…')
+                            : (fa
+                                  ? 'فایل PDF جدیدی روی دستگاه پیدا نشد.'
+                                  : 'No PDF files found on device.'),
                       _LibraryShelf.queue =>
                         fa
                             ? 'کتابی در صف خواندن نیست؛ با آیکون صف روی هر کتاب آن را اضافه کنید.'
@@ -556,6 +690,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             }
 
             final doc = docs[index - 1];
+            final isRecent = recentPaths.contains(doc.path);
+            final deviceMeta = deviceFilesByPath[doc.path];
             final progress = progressRepo.findByPathSync(doc.path);
             final displayTitle = doc.title.replaceAll(
               RegExp(r'\.pdf$', caseSensitive: false),
@@ -577,6 +713,17 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             final docId = progress?.documentId ?? sha256Hex(doc.path);
 
             String n(int v) => fa ? toPersianDigits('$v') : '$v';
+            String formatBytes(int bytes) {
+              if (bytes <= 0) return '';
+              final kb = bytes / 1024;
+              if (kb < 1024) {
+                return fa
+                    ? '${toPersianDigits(kb.round().toString())} کیلوبایت'
+                    : '${kb.round()} KB';
+              }
+              final mb = (kb / 1024).toStringAsFixed(1);
+              return fa ? '${toPersianDigits(mb)} مگابایت' : '$mb MB';
+            }
 
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
@@ -621,9 +768,19 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                                       ? (fa
                                             ? 'صفحهٔ ${n(resumePage)} از ${n(totalPages)}'
                                             : 'Page $resumePage of $totalPages')
+                                      : (!isRecent && deviceMeta != null)
+                                      ? [
+                                          if (deviceMeta.folder.isNotEmpty)
+                                            deviceMeta.folder,
+                                          if (deviceMeta.sizeBytes > 0)
+                                            formatBytes(deviceMeta.sizeBytes),
+                                          fa ? 'روی دستگاه' : 'On device',
+                                        ].join(' • ')
                                       : (fa
                                             ? '${strings['home_last_read']}: ${n(resumePage)}'
                                             : '${strings['home_last_read']}: $resumePage'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall,
                                 ),
                               ],
@@ -678,15 +835,16 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                                   ),
                                 ),
                               ),
-                              PopupMenuItem(
-                                value: 'delete',
-                                child: ListTile(
-                                  leading: const Icon(
-                                    Icons.delete_outline_rounded,
+                              if (isRecent)
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: ListTile(
+                                    leading: const Icon(
+                                      Icons.delete_outline_rounded,
+                                    ),
+                                    title: Text(strings['home_remove']),
                                   ),
-                                  title: Text(strings['home_remove']),
                                 ),
-                              ),
                             ],
                           ),
                         ],

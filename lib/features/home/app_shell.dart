@@ -26,10 +26,87 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final Set<int> _mountedTabs = {0};
   int _index = 0;
+  bool _devicePromptOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initDeviceLibrary());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(deviceLibraryControllerProvider.notifier).refreshStatusAndScan();
+    }
+  }
+
+  Future<void> _initDeviceLibrary() async {
+    if (!mounted) return;
+    await ref
+        .read(deviceLibraryControllerProvider.notifier)
+        .refreshStatusAndScan();
+    if (!mounted) return;
+    final deviceState = ref.read(deviceLibraryControllerProvider);
+    final settings = ref.read(settingsControllerProvider);
+    if (!deviceState.supported ||
+        !deviceState.checked ||
+        deviceState.hasPermission ||
+        settings.devicePdfPromptDismissed ||
+        _devicePromptOpen) {
+      return;
+    }
+    _devicePromptOpen = true;
+    final fa = settings.language == AppLanguage.fa;
+    final allow = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.folder_copy_outlined, size: 32),
+        title: Text(
+          fa ? 'بارگذاری همهٔ PDFهای دستگاه' : 'Load all device PDFs',
+        ),
+        content: Text(
+          fa
+              ? 'اگر دسترسی فایل را فعال کنید، همهٔ فایل‌های PDF روی دستگاه به‌صورت کاملاً آفلاین و امن در کتابخانه نمایش داده می‌شوند.\n\nاگر فعلاً دسترسی ندهید، هر زمان می‌توانید از بخش کتابخانه با دکمهٔ «باز کردن PDF» فایل‌ها را یکی‌یکی انتخاب کنید.'
+              : 'If you allow file access, all PDF files on your device will appear offline in your library.\n\nIf you skip this now, you can still open individual PDFs anytime using "Open a PDF" in the Library.',
+          style: const TextStyle(height: 1.55),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(fa ? 'فعلاً نه' : 'Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(fa ? 'فعال‌سازی دسترسی' : 'Allow access'),
+          ),
+        ],
+      ),
+    );
+    _devicePromptOpen = false;
+    if (!mounted) return;
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .patch((s) => s.copyWith(devicePdfPromptDismissed: true));
+    if (allow == true && mounted) {
+      await ref
+          .read(deviceLibraryControllerProvider.notifier)
+          .requestPermissionAndScan();
+    }
+  }
 
   void _openDrawer() {
     _scaffoldKey.currentState?.openDrawer();

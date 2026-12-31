@@ -1,19 +1,209 @@
 package ir.dastresa.dastresa_mobile
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
     companion object {
         private const val LAUNCHER_CHANNEL = "ir.dastresa.dastresa_mobile/launcher"
         private const val SECURITY_CHANNEL = "ir.dastresa.dastresa_mobile/security"
+        private const val STORAGE_CHANNEL = "ir.dastresa.dastresa_mobile/storage"
         private const val LAUNCHER_ALIAS = "ir.dastresa.dastresa_mobile.LauncherAlias"
+        private const val REQUEST_CODE_READ_STORAGE = 4107
+        private const val MAX_DEVICE_PDFS = 500
+        private const val MAX_SCAN_DEPTH = 6
+    }
+
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private var pendingStorageResult: MethodChannel.Result? = null
+
+    override fun onDestroy() {
+        scanExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun hasStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun openAllFilesAccessSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(fallback)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (requestCode == REQUEST_CODE_READ_STORAGE) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val callback = pendingStorageResult
+            pendingStorageResult = null
+            callback?.success(granted)
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    private fun shouldSkipDirectory(dir: File): Boolean {
+        val name = dir.name
+        if (name.startsWith(".")) return true
+        val normalized = dir.absolutePath.replace('\\', '/').lowercase(Locale.ROOT)
+        return normalized.contains("/android/data") ||
+            normalized.contains("/android/obb") ||
+            normalized.contains("/shared_prefs") ||
+            normalized.contains("/databases") ||
+            normalized.contains("/tts_cache")
+    }
+
+    private fun addPdfEntry(
+        file: File,
+        seenCanonical: MutableSet<String>,
+        entries: MutableList<Map<String, Any>>,
+    ) {
+        if (entries.size >= MAX_DEVICE_PDFS) return
+        if (!file.isFile || !file.canRead()) return
+        val lowerName = file.name.lowercase(Locale.ROOT)
+        if (!lowerName.endsWith(".pdf")) return
+        val size = file.length()
+        if (size <= 8L) return
+        val canonical = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            file.absolutePath
+        }
+        val normalized = canonical.replace('\\', '/').lowercase(Locale.ROOT)
+        if (normalized.contains("/android/data/") || normalized.contains("/android/obb/")) {
+            return
+        }
+        if (!seenCanonical.add(canonical)) return
+        val folder = file.parentFile?.name?.takeIf { it.isNotBlank() } ?: ""
+        entries.add(
+            mapOf(
+                "path" to file.absolutePath,
+                "title" to file.name,
+                "sizeBytes" to size,
+                "modifiedMs" to file.lastModified(),
+                "folder" to folder,
+            ),
+        )
+    }
+
+    private fun walkForPdfs(
+        dir: File,
+        depth: Int,
+        seenCanonical: MutableSet<String>,
+        entries: MutableList<Map<String, Any>>,
+    ) {
+        if (depth > MAX_SCAN_DEPTH || entries.size >= MAX_DEVICE_PDFS) return
+        if (!dir.isDirectory || !dir.canRead() || shouldSkipDirectory(dir)) return
+        val children = try {
+            dir.listFiles()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        for (child in children) {
+            if (entries.size >= MAX_DEVICE_PDFS) break
+            if (child.isDirectory) {
+                walkForPdfs(child, depth + 1, seenCanonical, entries)
+            } else if (child.isFile && child.name.lowercase(Locale.ROOT).endsWith(".pdf")) {
+                addPdfEntry(child, seenCanonical, entries)
+            }
+        }
+    }
+
+    private fun scanDevicePdfs(): List<Map<String, Any>> {
+        if (!hasStoragePermission()) return emptyList()
+        val seenCanonical = LinkedHashSet<String>()
+        val entries = ArrayList<Map<String, Any>>()
+
+        // 1. Query MediaStore first (fast, covers indexed downloads and documents).
+        try {
+            val collection = MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.MIME_TYPE,
+            )
+            val selection =
+                "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR LOWER(${MediaStore.Files.FileColumns.DISPLAY_NAME}) LIKE ?"
+            val selectionArgs = arrayOf("application/pdf", "%.pdf")
+            val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)
+                ?.use { cursor ->
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                    while (cursor.moveToNext() && entries.size < MAX_DEVICE_PDFS) {
+                        val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                        if (!path.isNullOrBlank()) {
+                            addPdfEntry(File(path), seenCanonical, entries)
+                        }
+                    }
+                }
+        } catch (_: Exception) {
+            // Fall through to bounded filesystem scan below if permitted.
+        }
+
+        // 2. Bounded walk on Android 11+ when all-files access is explicitly granted
+        // to also pick up unindexed PDFs (e.g. freshly copied or messaging folders).
+        if (entries.size < MAX_DEVICE_PDFS) {
+            try {
+                val root = Environment.getExternalStorageDirectory()
+                if (root != null && root.exists()) {
+                    walkForPdfs(root, 0, seenCanonical, entries)
+                }
+            } catch (_: Exception) {
+                // Ignore inaccessible roots safely.
+            }
+        }
+
+        entries.sortByDescending { (it["modifiedMs"] as? Long) ?: 0L }
+        return if (entries.size > MAX_DEVICE_PDFS) {
+            entries.subList(0, MAX_DEVICE_PDFS)
+        } else {
+            entries
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -77,6 +267,54 @@ class MainActivity : AudioServiceActivity() {
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                             }
                             result.success(rawEnabled)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STORAGE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasStoragePermission" -> {
+                        result.success(hasStoragePermission())
+                    }
+                    "requestStoragePermission" -> {
+                        if (hasStoragePermission()) {
+                            result.success(true)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val opened = openAllFilesAccessSettings()
+                            if (!opened) {
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            // Caller re-checks permission on AppLifecycleState.resumed.
+                            result.success(hasStoragePermission())
+                        } else {
+                            if (pendingStorageResult != null) {
+                                result.error("BUSY", "Permission request already active", null)
+                                return@setMethodCallHandler
+                            }
+                            pendingStorageResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                                REQUEST_CODE_READ_STORAGE,
+                            )
+                        }
+                    }
+                    "scanDevicePdfs" -> {
+                        if (!hasStoragePermission()) {
+                            result.success(emptyList<Map<String, Any>>())
+                            return@setMethodCallHandler
+                        }
+                        scanExecutor.execute {
+                            val pdfs = scanDevicePdfs()
+                            runOnUiThread {
+                                result.success(pdfs)
+                            }
                         }
                     }
                     else -> result.notImplemented()

@@ -37,18 +37,18 @@ class QuickContact {
   final String? photoPath;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'phone': phone,
-        if (photoPath != null) 'photoPath': photoPath,
-      };
+    'id': id,
+    'name': name,
+    'phone': phone,
+    if (photoPath != null) 'photoPath': photoPath,
+  };
 
   factory QuickContact.fromJson(Map<String, dynamic> json) => QuickContact(
-        id: json['id'] as String? ?? '',
-        name: json['name'] as String? ?? '',
-        phone: json['phone'] as String? ?? '',
-        photoPath: json['photoPath'] as String?,
-      );
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    phone: json['phone'] as String? ?? '',
+    photoPath: json['photoPath'] as String?,
+  );
 }
 
 class RecentDocument {
@@ -66,7 +66,11 @@ class RecentDocument {
   final int lastPage;
   final DateTime lastOpenedAt;
 
-  RecentDocument copyWith({int? lastPage, String? title, DateTime? lastOpenedAt}) {
+  RecentDocument copyWith({
+    int? lastPage,
+    String? title,
+    DateTime? lastOpenedAt,
+  }) {
     return RecentDocument(
       path: path,
       title: title ?? this.title,
@@ -76,20 +80,20 @@ class RecentDocument {
   }
 
   Map<String, dynamic> toJson() => {
-        'path': path,
-        'title': title,
-        'lastPage': lastPage,
-        'lastOpenedAt': lastOpenedAt.toIso8601String(),
-      };
+    'path': path,
+    'title': title,
+    'lastPage': lastPage,
+    'lastOpenedAt': lastOpenedAt.toIso8601String(),
+  };
 
   factory RecentDocument.fromJson(Map<String, dynamic> json) => RecentDocument(
-        path: json['path'] as String? ?? '',
-        title: json['title'] as String? ?? '',
-        lastPage: (json['lastPage'] as num?)?.toInt() ?? 1,
-        lastOpenedAt:
-            DateTime.tryParse(json['lastOpenedAt'] as String? ?? '') ??
-                DateTime.fromMillisecondsSinceEpoch(0),
-      );
+    path: json['path'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    lastPage: (json['lastPage'] as num?)?.toInt() ?? 1,
+    lastOpenedAt:
+        DateTime.tryParse(json['lastOpenedAt'] as String? ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+  );
 }
 
 class AppSettings {
@@ -135,6 +139,7 @@ class AppSettings {
     this.autoAdvancePages = true,
     this.ttsPreload = true,
     this.acknowledgedDictionaryNotice = false,
+    this.devicePdfPromptDismissed = false,
     this.contacts = const [],
     this.recentDocuments = const [],
   });
@@ -199,6 +204,7 @@ class AppSettings {
   final bool autoAdvancePages;
   final bool ttsPreload;
   final bool acknowledgedDictionaryNotice;
+  final bool devicePdfPromptDismissed;
   final List<QuickContact> contacts;
   final List<RecentDocument> recentDocuments;
 
@@ -239,6 +245,7 @@ class AppSettings {
     bool? autoAdvancePages,
     bool? ttsPreload,
     bool? acknowledgedDictionaryNotice,
+    bool? devicePdfPromptDismissed,
     List<QuickContact>? contacts,
     List<RecentDocument>? recentDocuments,
   }) {
@@ -263,7 +270,9 @@ class AppSettings {
       pdfBrightness: (pdfBrightness ?? this.pdfBrightness)
           .clamp(-0.35, 0.35)
           .toDouble(),
-      pdfContrast: (pdfContrast ?? this.pdfContrast).clamp(0.75, 1.85).toDouble(),
+      pdfContrast: (pdfContrast ?? this.pdfContrast)
+          .clamp(0.75, 1.85)
+          .toDouble(),
       speechRate: (speechRate ?? this.speechRate).clamp(0.75, 1.50).toDouble(),
       showReadingRuler: showReadingRuler ?? this.showReadingRuler,
       rulerLines: (rulerLines ?? this.rulerLines) == 1 ? 1 : 3,
@@ -271,64 +280,71 @@ class AppSettings {
           .clamp(0.15, 0.65)
           .toDouble(),
       rulerHeightFraction: rulerHeightFraction ?? this.rulerHeightFraction,
-      minTargetDp: (minTargetDp ?? this.minTargetDp).clamp(48.0, 64.0).toDouble(),
+      minTargetDp: (minTargetDp ?? this.minTargetDp)
+          .clamp(48.0, 64.0)
+          .toDouble(),
       paperMode: paperMode ?? this.paperMode,
       focusMode: focusMode ?? this.focusMode,
       simplifiedUi: simplifiedUi ?? this.simplifiedUi,
       reduceMotion: reduceMotion ?? this.reduceMotion,
       suppressNonessentialInterruptions:
           suppressNonessentialInterruptions ??
-              this.suppressNonessentialInterruptions,
+          this.suppressNonessentialInterruptions,
       colorDistinctionMode: colorDistinctionMode ?? this.colorDistinctionMode,
       oneHandedControls: oneHandedControls ?? this.oneHandedControls,
-      studyBreakMinutes:
-          (studyBreakMinutes ?? this.studyBreakMinutes).clamp(0, 60),
+      studyBreakMinutes: (studyBreakMinutes ?? this.studyBreakMinutes).clamp(
+        0,
+        60,
+      ),
       autoAdvancePages: autoAdvancePages ?? this.autoAdvancePages,
       ttsPreload: ttsPreload ?? this.ttsPreload,
       acknowledgedDictionaryNotice:
           acknowledgedDictionaryNotice ?? this.acknowledgedDictionaryNotice,
+      devicePdfPromptDismissed:
+          devicePdfPromptDismissed ?? this.devicePdfPromptDismissed,
       contacts: contacts ?? this.contacts,
       recentDocuments: recentDocuments ?? this.recentDocuments,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'onboardingComplete': onboardingComplete,
-        'language': language.code,
-        'profileId': profileId,
-        'combinedProfileIds': combinedProfileIds,
-        'themeId': themeId.name,
-        'fontScale': fontScale,
-        'lineHeight': lineHeight,
-        'paragraphSpacing': paragraphSpacing,
-        'readerMargin': readerMargin,
-        'readerWidthFactor': readerWidthFactor,
-        'readerFontFamily': readerFontFamily,
-        'invertPdf': invertPdf,
-        'highContrastPdf': highContrastPdf,
-        'preserveOriginalImagesInPdf': preserveOriginalImagesInPdf,
-        'pdfBrightness': pdfBrightness,
-        'pdfContrast': pdfContrast,
-        'speechRate': speechRate,
-        'showReadingRuler': showReadingRuler,
-        'rulerLines': rulerLines,
-        'rulerDimAmount': rulerDimAmount,
-        'rulerHeightFraction': rulerHeightFraction,
-        'minTargetDp': minTargetDp,
-        'paperMode': paperMode,
-        'focusMode': focusMode,
-        'simplifiedUi': simplifiedUi,
-        'reduceMotion': reduceMotion,
-        'suppressNonessentialInterruptions': suppressNonessentialInterruptions,
-        'colorDistinctionMode': colorDistinctionMode,
-        'oneHandedControls': oneHandedControls,
-        'studyBreakMinutes': studyBreakMinutes,
-        'autoAdvancePages': autoAdvancePages,
-        'ttsPreload': ttsPreload,
-        'acknowledgedDictionaryNotice': acknowledgedDictionaryNotice,
-        'contacts': contacts.map((c) => c.toJson()).toList(),
-        'recentDocuments': recentDocuments.map((d) => d.toJson()).toList(),
-      };
+    'onboardingComplete': onboardingComplete,
+    'language': language.code,
+    'profileId': profileId,
+    'combinedProfileIds': combinedProfileIds,
+    'themeId': themeId.name,
+    'fontScale': fontScale,
+    'lineHeight': lineHeight,
+    'paragraphSpacing': paragraphSpacing,
+    'readerMargin': readerMargin,
+    'readerWidthFactor': readerWidthFactor,
+    'readerFontFamily': readerFontFamily,
+    'invertPdf': invertPdf,
+    'highContrastPdf': highContrastPdf,
+    'preserveOriginalImagesInPdf': preserveOriginalImagesInPdf,
+    'pdfBrightness': pdfBrightness,
+    'pdfContrast': pdfContrast,
+    'speechRate': speechRate,
+    'showReadingRuler': showReadingRuler,
+    'rulerLines': rulerLines,
+    'rulerDimAmount': rulerDimAmount,
+    'rulerHeightFraction': rulerHeightFraction,
+    'minTargetDp': minTargetDp,
+    'paperMode': paperMode,
+    'focusMode': focusMode,
+    'simplifiedUi': simplifiedUi,
+    'reduceMotion': reduceMotion,
+    'suppressNonessentialInterruptions': suppressNonessentialInterruptions,
+    'colorDistinctionMode': colorDistinctionMode,
+    'oneHandedControls': oneHandedControls,
+    'studyBreakMinutes': studyBreakMinutes,
+    'autoAdvancePages': autoAdvancePages,
+    'ttsPreload': ttsPreload,
+    'acknowledgedDictionaryNotice': acknowledgedDictionaryNotice,
+    'devicePdfPromptDismissed': devicePdfPromptDismissed,
+    'contacts': contacts.map((c) => c.toJson()).toList(),
+    'recentDocuments': recentDocuments.map((d) => d.toJson()).toList(),
+  };
 
   static AppSettings fromJson(Map<String, dynamic> json) {
     final themeName = json['themeId'] as String? ?? ReaderThemeId.sepia.name;
@@ -348,9 +364,10 @@ class AppSettings {
       lineHeight: (json['lineHeight'] as num?)?.toDouble() ?? 1.9,
       paragraphSpacing: (json['paragraphSpacing'] as num?)?.toDouble() ?? 18,
       readerMargin: (json['readerMargin'] as num?)?.toDouble() ?? 20,
-      readerWidthFactor: ((json['readerWidthFactor'] as num?)?.toDouble() ?? 1.0)
-          .clamp(0.55, 1.0)
-          .toDouble(),
+      readerWidthFactor:
+          ((json['readerWidthFactor'] as num?)?.toDouble() ?? 1.0)
+              .clamp(0.55, 1.0)
+              .toDouble(),
       readerFontFamily: readerFontFamilies.contains(json['readerFontFamily'])
           ? json['readerFontFamily'] as String
           : readerFontVazirmatn,
@@ -385,12 +402,14 @@ class AppSettings {
           json['suppressNonessentialInterruptions'] as bool? ?? false,
       colorDistinctionMode: json['colorDistinctionMode'] as bool? ?? false,
       oneHandedControls: json['oneHandedControls'] as bool? ?? false,
-      studyBreakMinutes:
-          ((json['studyBreakMinutes'] as num?)?.toInt() ?? 0).clamp(0, 60),
+      studyBreakMinutes: ((json['studyBreakMinutes'] as num?)?.toInt() ?? 0)
+          .clamp(0, 60),
       autoAdvancePages: json['autoAdvancePages'] as bool? ?? true,
       ttsPreload: json['ttsPreload'] as bool? ?? true,
       acknowledgedDictionaryNotice:
           json['acknowledgedDictionaryNotice'] as bool? ?? false,
+      devicePdfPromptDismissed:
+          json['devicePdfPromptDismissed'] as bool? ?? false,
       contacts: ((json['contacts'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => QuickContact.fromJson(e.cast<String, dynamic>()))
@@ -408,7 +427,9 @@ class AppSettings {
     try {
       final decoded = jsonDecode(source);
       if (decoded is Map<String, dynamic>) return AppSettings.fromJson(decoded);
-      if (decoded is Map) return AppSettings.fromJson(decoded.cast<String, dynamic>());
+      if (decoded is Map) {
+        return AppSettings.fromJson(decoded.cast<String, dynamic>());
+      }
     } catch (_) {
       // Corrupt settings fall back to safe defaults rather than crashing.
     }

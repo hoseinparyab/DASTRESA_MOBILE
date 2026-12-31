@@ -13,6 +13,8 @@ import '../features/annotations/data/repositories/shared_prefs_annotation_reposi
 import '../features/annotations/data/repositories/shared_prefs_hub_loader.dart';
 import '../features/annotations/domain/repositories/annotation_repository.dart';
 import '../features/annotations/domain/use_cases/toggle_page_bookmark.dart';
+import '../features/device_library/device_pdf_controller.dart';
+import '../features/device_library/device_pdf_service.dart';
 import '../features/dictionary/gemini_word_meaning_client.dart';
 import '../features/reading_profiles/data/repositories/shared_prefs_book_profile_repository.dart';
 import '../features/reading_progress/data/repositories/shared_prefs_reading_progress_repository.dart';
@@ -204,3 +206,12 @@ final searchIndexRepositoryProvider =
       ref.onDispose(repo.dispose);
       return repo;
     });
+
+final devicePdfServiceProvider = Provider<DevicePdfService>(
+  (_) => const DevicePdfService(),
+);
+
+final deviceLibraryControllerProvider =
+    StateNotifierProvider<DeviceLibraryController, DeviceLibraryState>(
+      (ref) => DeviceLibraryController(ref.watch(devicePdfServiceProvider)),
+    );
