@@ -245,6 +245,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isValidHttpsUrl(String raw) =>
       UrlValidator.parseSafeHttpsBaseUrl(raw) != null;
 
+  Future<void> _openHttpsLink(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') {
+      _showMessage(context.strings['error']);
+      return;
+    }
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        _showMessage(context.strings['error']);
+      }
+    } catch (_) {
+      if (mounted) _showMessage(context.strings['error']);
+    }
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -1040,18 +1059,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 label: Text(strings['settings_open_about']),
               ),
               FilledButton.tonalIcon(
-                onPressed: () => launchUrl(
-                  Uri.parse(AppConfig.websiteUrl),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onPressed: () => _openHttpsLink(AppConfig.websiteUrl),
                 icon: const Icon(Icons.public_rounded),
                 label: Text(strings['about_open_website']),
               ),
               TextButton.icon(
-                onPressed: () => launchUrl(
-                  Uri.parse(AppConfig.privacyPolicyUrl),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onPressed: () => _openHttpsLink(AppConfig.privacyPolicyUrl),
                 icon: const Icon(Icons.open_in_new_rounded),
                 label: Text(strings['settings_privacy']),
               ),

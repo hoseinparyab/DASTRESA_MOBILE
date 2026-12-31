@@ -27,7 +27,12 @@ class MainActivity : AudioServiceActivity() {
                         result.success(state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
                     }
                     "setLauncherEnabled" -> {
-                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val rawEnabled = call.argument<Any?>("enabled")
+                        if (rawEnabled !is Boolean) {
+                            result.error("INVALID_ARG", "Expected boolean 'enabled'", null)
+                            return@setMethodCallHandler
+                        }
+                        val enabled = rawEnabled
                         val component = ComponentName(this, LAUNCHER_ALIAS)
                         val newState = if (enabled) {
                             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -60,13 +65,19 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "setSecureScreen" -> {
-                        val enabled = call.argument<Boolean>("enabled") ?: false
-                        if (enabled) {
-                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        } else {
-                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        val rawEnabled = call.argument<Any?>("enabled")
+                        if (rawEnabled !is Boolean) {
+                            result.error("INVALID_ARG", "Expected boolean 'enabled'", null)
+                            return@setMethodCallHandler
                         }
-                        result.success(enabled)
+                        runOnUiThread {
+                            if (rawEnabled) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                            result.success(rawEnabled)
+                        }
                     }
                     else -> result.notImplemented()
                 }

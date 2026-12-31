@@ -11,6 +11,7 @@ import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:tesseract_ocr/ocr_engine_config.dart';
 
 import '../../core/models/app_settings.dart';
+import '../../core/security/ocr_bounds.dart';
 import '../../core/widgets/dastresa_loading.dart';
 import '../highlight/highlight_card_sheet.dart';
 
@@ -257,9 +258,13 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
     File? file;
     try {
       final page = widget.document.pages[widget.page - 1];
-      final scale = (2200 / page.width).clamp(1.0, 5.0);
-      final w = (page.width * scale).ceil();
-      final h = (page.height * scale).ceil();
+      final safeSize = computeSafeOcrRenderSize(
+        pageWidth: page.width,
+        pageHeight: page.height,
+      );
+      if (safeSize == null) throw StateError('Invalid page dimensions');
+      final w = safeSize.width;
+      final h = safeSize.height;
       final x = (rect.left * w).floor().clamp(0, w - 1);
       final y = (rect.top * h).floor().clamp(0, h - 1);
       final right = (rect.right * w).ceil().clamp(x + 1, w);
@@ -285,7 +290,7 @@ class _RegionOcrScreenState extends State<RegionOcrScreen> {
           engine: OCREngine.tesseract,
           options: {'tessedit_pageseg_mode': '6'},
         ),
-      );
+      ).timeout(const Duration(seconds: 45));
       if (!mounted) return;
       await _edit(_cleanOcrOutput(text), rect);
     } catch (_) {

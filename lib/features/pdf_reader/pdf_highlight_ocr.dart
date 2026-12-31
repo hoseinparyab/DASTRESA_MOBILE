@@ -11,9 +11,11 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:tesseract_ocr/src/io_helper.dart' as io_helper;
 import 'package:tesseract_ocr/tesseract_ocr.dart';
 
+import '../../core/security/ocr_bounds.dart';
 import 'pdf_highlights.dart';
 
 const _ocrChannel = MethodChannel('tesseract_ocr');
+const _ocrTimeout = Duration(seconds: 45);
 
 /// Renders [page] at OCR resolution, asks the existing bundled Tesseract engine
 /// for hOCR word boxes and returns them normalized to the displayed page.
@@ -25,9 +27,15 @@ Future<ParsedOcr?> extractPageOcr(
   PdfPage page, {
   bool Function()? shouldContinue,
 }) async {
-  final scale = (2200 / page.width).clamp(1.0, 5.0);
-  final width = (page.width * scale).ceil();
-  final height = (page.height * scale).ceil();
+  final safeSize = computeSafeOcrRenderSize(
+    pageWidth: page.width,
+    pageHeight: page.height,
+  );
+  if (safeSize == null) {
+    throw StateError('Invalid page dimensions for OCR');
+  }
+  final width = safeSize.width;
+  final height = safeSize.height;
   final image = await page.render(
     fullWidth: width.toDouble(),
     fullHeight: height.toDouble(),
@@ -47,13 +55,15 @@ Future<ParsedOcr?> extractPageOcr(
       TesseractOcr.TESS_DATA_CONFIG,
       TesseractOcr.TESS_DATA_PATH,
     );
-    final hocr = await _ocrChannel.invokeMethod<String>('extractHocr', {
-      'imagePath': file.path,
-      'tessData': tessData,
-      'language': 'fas',
-      'engine': 'tesseract',
-      'options': const {'tessedit_pageseg_mode': '6'},
-    });
+    final hocr = await _ocrChannel
+        .invokeMethod<String>('extractHocr', {
+          'imagePath': file.path,
+          'tessData': tessData,
+          'language': 'fas',
+          'engine': 'tesseract',
+          'options': const {'tessedit_pageseg_mode': '6'},
+        })
+        .timeout(_ocrTimeout);
     if (shouldContinue != null && !shouldContinue()) return null;
     if (hocr == null || hocr.isEmpty) {
       throw StateError('OCR returned no hOCR output');

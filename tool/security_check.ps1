@@ -55,10 +55,39 @@ try {
     foreach ($requiredFlag in @(
         'android:allowBackup="false"',
         'android:fullBackupContent="false"',
-        'android:usesCleartextTraffic="false"'
+        'android:usesCleartextTraffic="false"',
+        'android:dataExtractionRules="@xml/data_extraction_rules"',
+        'android:networkSecurityConfig="@xml/network_security_config"'
     )) {
         if (-not $manifest.Contains($requiredFlag)) {
             Add-Failure "AndroidManifest.xml missing $requiredFlag"
+        }
+    }
+    if ($manifest -notmatch 'RECORD_AUDIO[\s\S]{0,80}tools:node="remove"') {
+        Add-Failure "AndroidManifest.xml must remove unused RECORD_AUDIO permission injected by camera plugin."
+    }
+
+    # 4b. Verify backup/data extraction rules and network security config XML
+    $dataRulesPath = "android/app/src/main/res/xml/data_extraction_rules.xml"
+    if (-not (Test-Path $dataRulesPath)) {
+        Add-Failure "Missing $dataRulesPath"
+    } else {
+        $dataRules = Get-Content $dataRulesPath -Raw
+        if ($dataRules -notmatch "<cloud-backup>" -or $dataRules -notmatch "<device-transfer>") {
+            Add-Failure "$dataRulesPath must explicitly configure both <cloud-backup> and <device-transfer>."
+        }
+    }
+
+    $netSecPath = "android/app/src/main/res/xml/network_security_config.xml"
+    if (-not (Test-Path $netSecPath)) {
+        Add-Failure "Missing $netSecPath"
+    } else {
+        $netSec = Get-Content $netSecPath -Raw
+        if ($netSec -notmatch 'cleartextTrafficPermitted="false"') {
+            Add-Failure "$netSecPath must set cleartextTrafficPermitted=""false""."
+        }
+        if ($netSec -match 'src="user"') {
+            Add-Failure "$netSecPath must not trust user-installed CAs in release base-config."
         }
     }
 

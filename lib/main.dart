@@ -12,7 +12,9 @@ import 'app/app.dart';
 import 'app/providers.dart';
 import 'app/theme/app_theme.dart';
 import 'core/models/app_settings.dart';
+import 'core/security/ocr_bounds.dart';
 import 'core/widgets/dastresa_loading.dart';
+import 'package:path_provider/path_provider.dart';
 import 'features/tts/dastresa_audio_handler.dart';
 import 'features/tts/tts_cache.dart';
 import 'superwall_setup.dart';
@@ -55,6 +57,7 @@ class _StartupAppState extends State<_StartupApp> {
       final audioHandler = DastresaAudioHandler();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _bindAudioService(audioHandler);
+        unawaited(_runStartupHousekeeping(cache));
       });
       return ProviderScope(
         overrides: [
@@ -112,6 +115,17 @@ Future<void> _bindAudioService(DastresaAudioHandler handler) async {
   } catch (_) {
     // Platform media controls may be unavailable on desktop/headless runs.
   }
+}
+
+Future<void> _runStartupHousekeeping(TtsCache cache) async {
+  if (kIsWeb) return;
+  try {
+    final temp = await getTemporaryDirectory();
+    await cleanupStaleOcrTempDirs(temp);
+  } catch (_) {}
+  try {
+    await cache.prune();
+  } catch (_) {}
 }
 
 Future<TtsCache> _createCache() async {

@@ -16,9 +16,7 @@ class TtsCache {
 
   static Future<TtsCache> create() async {
     final support = await getApplicationSupportDirectory();
-    final dir = Directory(
-      '${support.path}${Platform.pathSeparator}tts_cache',
-    );
+    final dir = Directory('${support.path}${Platform.pathSeparator}tts_cache');
     if (!dir.existsSync()) {
       await dir.create(recursive: true);
     }
@@ -35,8 +33,8 @@ class TtsCache {
       sha256Hex('$_engineVersion|${params.cacheKeyPart}|$text');
 
   File fileFor(String text, TtsParams params) => File(
-        '${directory.path}${Platform.pathSeparator}${keyFor(text, params)}.wav',
-      );
+    '${directory.path}${Platform.pathSeparator}${keyFor(text, params)}.wav',
+  );
 
   bool has(String text, TtsParams params) {
     if (kIsWeb) return false;
@@ -62,6 +60,36 @@ class TtsCache {
         // A file may still be open by the audio player; skip it.
       }
     }
+  }
+
+  /// Evicts oldest cached audio files once total usage exceeds [maxBytes].
+  Future<int> prune({int maxBytes = 250 * 1024 * 1024}) async {
+    if (kIsWeb || !directory.existsSync() || maxBytes < 0) return 0;
+    final entries = <({File file, int size, DateTime modified})>[];
+    var total = 0;
+    await for (final entity in directory.list()) {
+      if (entity is! File) continue;
+      try {
+        final stat = await entity.stat();
+        entries.add((file: entity, size: stat.size, modified: stat.modified));
+        total += stat.size;
+      } catch (_) {}
+    }
+    if (total <= maxBytes) return 0;
+
+    entries.sort((a, b) => a.modified.compareTo(b.modified));
+    var removed = 0;
+    for (final entry in entries) {
+      if (total <= maxBytes) break;
+      try {
+        await entry.file.delete();
+        total -= entry.size;
+        removed++;
+      } catch (_) {
+        // Skip files currently open by the audio player.
+      }
+    }
+    return removed;
   }
 }
 
