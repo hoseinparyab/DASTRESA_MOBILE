@@ -14,6 +14,7 @@ import 'app/theme/app_theme.dart';
 import 'core/models/app_settings.dart';
 import 'core/security/ocr_bounds.dart';
 import 'core/widgets/dastresa_loading.dart';
+import 'features/study_analytics/data/repositories/shared_prefs_study_analytics_repository.dart';
 import 'package:path_provider/path_provider.dart';
 import 'features/tts/dastresa_audio_handler.dart';
 import 'features/tts/tts_cache.dart';
@@ -57,7 +58,7 @@ class _StartupAppState extends State<_StartupApp> {
       final audioHandler = DastresaAudioHandler();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _bindAudioService(audioHandler);
-        unawaited(_runStartupHousekeeping(cache));
+        unawaited(_runStartupHousekeeping(cache, prefs));
       });
       return ProviderScope(
         overrides: [
@@ -117,7 +118,15 @@ Future<void> _bindAudioService(DastresaAudioHandler handler) async {
   }
 }
 
-Future<void> _runStartupHousekeeping(TtsCache cache) async {
+Future<void> _runStartupHousekeeping(
+  TtsCache cache,
+  SharedPreferences prefs,
+) async {
+  try {
+    final studyRepo = SharedPrefsStudyAnalyticsRepository(prefs);
+    await studyRepo.recoverOpenSessions();
+    studyRepo.dispose();
+  } catch (_) {}
   if (kIsWeb) return;
   try {
     final temp = await getTemporaryDirectory();

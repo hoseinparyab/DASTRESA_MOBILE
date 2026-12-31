@@ -28,6 +28,10 @@ import '../annotations/data/mappers/adaptive_annotation_mapper.dart';
 import '../annotations/domain/entities/document_anchor.dart';
 import '../annotations/domain/use_cases/toggle_page_bookmark.dart';
 import '../dictionary/word_meaning_overlay.dart';
+import '../reading_progress/domain/entities/reading_progress.dart';
+import '../study_analytics/domain/entities/study_models.dart';
+import '../study_analytics/domain/services/study_session_tracker.dart';
+import '../study_analytics/presentation/widgets/focus_session_bar.dart';
 import '../highlight/highlight_card_sheet.dart';
 import '../settings/settings_screen.dart';
 import '../summary/summary_sheet.dart';
@@ -79,6 +83,7 @@ enum _ReaderMenuAction {
   resetView,
   summarize,
   summarizeRest,
+  focusSession,
   focusMode,
 }
 
@@ -100,7 +105,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   PdfDocument? _document;
   PdfDocumentRefDirect? _documentRef;
   late final SpeechEngine _speechEngine;
+  late final StudySessionTracker _studyTracker;
   StreamSubscription<SpeechState>? _speechSubscription;
+  StreamSubscription<StudyTrackerSnapshot>? _studySubscription;
+  StudyTrackerSnapshot _studySnapshot = const StudyTrackerSnapshot();
+  bool _hasStartedStudyForDoc = false;
   Timer? _saveTimer;
   Timer? _inspectTimer;
   Timer? _hintDismissTimer;
@@ -1271,7 +1280,29 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _speech = _speechEngine.state;
     _speechSubscription = _speechEngine.states.listen(_handleSpeechState);
 
+    _studyTracker = ref.read(studyTrackerProvider);
+    _studySnapshot = _studyTracker.snapshot;
+    _studySubscription = _studyTracker.snapshots.listen((snap) {
+      if (mounted) setState(() => _studySnapshot = snap);
+    });
+
     _openDocument();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (!_loading && _error == null && _document != null) {
+        if (_hasStartedStudyForDoc) {
+          unawaited(_studyTracker.resume());
+        }
+      }
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(_studyTracker.pause());
+    }
   }
 
   void _updateMemoryBudgetForDisplay() {
@@ -1379,6 +1410,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         isReflow: _reflow,
       );
       unawaited(_initHighlights(document, idFuture));
+      _hasStartedStudyForDoc = true;
+      unawaited(
+        _studyTracker.start(
+          documentId: sha256Hex(widget.path),
+          mode: StudyMode.regular,
+        ),
+      );
       _scheduleInspectPage(_page);
       _rememberPosition(immediate: true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1420,6 +1458,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     _rulerFraction.dispose();
     _speechSubscription?.cancel();
+    _studySubscription?.cancel();
+    unawaited(_studyTracker.finish());
     _pdfController.removeListener(_handleViewerPageChanged);
     _pdfImageBudget.dispose();
     _pageTexts.clear();
@@ -1999,6 +2039,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _saveTimer?.cancel();
     void save() {
       if (!mounted) return;
+      _studyTracker.recordInteraction();
       ref
           .read(settingsControllerProvider.notifier)
           .rememberDocument(
@@ -2006,6 +2047,43 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             title: PdfFileGuard.sanitizeDisplayTitle(widget.title),
             page: _page,
           );
+      if (_pageCount > 0) {
+        final progressRepo = ref.read(readingProgressRepositoryProvider);
+        final stableId = _documentId ?? sha256Hex(widget.path);
+        final existing = progressRepo.findByIdSync(stableId) ??
+            progressRepo.findByPathSync(widget.path);
+        final base = existing ??
+            ReadingProgress(
+              documentId: stableId,
+              lastPath: widget.path,
+              updatedAtUtc: DateTime.now().toUtc(),
+            );
+        final next = (base.documentId == stableId
+                ? base
+                : ReadingProgress(
+                    documentId: stableId,
+                    lastPath: widget.path,
+                    lastSourcePage: base.lastSourcePage,
+                    sourcePageCount: base.sourcePageCount,
+                    normalizedViewportOffset: base.normalizedViewportOffset,
+                    sourceBlockId: base.sourceBlockId,
+                    sourceCharOffset: base.sourceCharOffset,
+                    furthestSourcePage: base.furthestSourcePage,
+                    viewedRanges: base.viewedRanges,
+                    status: base.status,
+                    updatedAtUtc: base.updatedAtUtc,
+                    completedAtUtc: base.completedAtUtc,
+                  ))
+            .recordSettledPage(
+              sourcePage: _page,
+              pageCount: _pageCount,
+              path: widget.path,
+              blockId: _activeReflowAnchor?.blockId,
+              charOffset: _activeReflowAnchor?.blockOffset,
+              nowUtc: DateTime.now().toUtc(),
+            );
+        unawaited(progressRepo.save(next));
+      }
     }
 
     if (immediate) {
@@ -2262,6 +2340,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         return;
       case _ReaderMenuAction.summarizeRest:
         await _showSummary(rest: true);
+        return;
+      case _ReaderMenuAction.focusSession:
+        final docId = _documentId ?? sha256Hex(widget.path);
+        if (_studySnapshot.isFocusActive) {
+          await _studyTracker.endFocus(continueRegular: true);
+        } else {
+          await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
+        }
         return;
       case _ReaderMenuAction.focusMode:
         _setChromeVisible(false);
@@ -2574,6 +2660,23 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
+                      value: _ReaderMenuAction.focusSession,
+                      child: ListTile(
+                        leading: Icon(
+                          _studySnapshot.isFocusActive
+                              ? Icons.timer_off_outlined
+                              : Icons.timer_outlined,
+                        ),
+                        title: Text(
+                          _studySnapshot.isFocusActive
+                              ? (fa ? 'پایان جلسه تمرکز' : 'End focus session')
+                              : (fa
+                                  ? 'شروع جلسه تمرکز (۲۵ دقیقه)'
+                                  : 'Start focus session (25 min)'),
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
                       value: _ReaderMenuAction.focusMode,
                       child: ListTile(
                         leading: const Icon(Icons.fullscreen_rounded),
@@ -2595,6 +2698,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           Positioned.fill(
             child: _buildContent(settings, palette, strings, reduceMotion),
           ),
+          if (_studySnapshot.isFocusActive ||
+              _studySnapshot.inactivityPromptVisible)
+            Positioned(
+              top: 10,
+              left: 14,
+              child: SafeArea(
+                child: FocusSessionBar(
+                  snapshot: _studySnapshot,
+                  palette: palette,
+                  fa: fa,
+                  onPauseResume: () {
+                    if (_studySnapshot.isPaused) {
+                      unawaited(_studyTracker.resume());
+                    } else {
+                      unawaited(_studyTracker.pause());
+                    }
+                  },
+                  onEndFocus: () =>
+                      unawaited(_studyTracker.endFocus(continueRegular: true)),
+                  onConfirmContinue: () =>
+                      unawaited(_studyTracker.confirmStillReading()),
+                ),
+              ),
+            ),
           if (_showBreakBanner)
             Positioned(
               top: 12,
