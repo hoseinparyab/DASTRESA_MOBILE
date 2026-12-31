@@ -45,10 +45,7 @@ class DastresaSummaryClient implements SummaryProvider {
         : secrets.summaryBaseUrl.trim();
     final baseUri = UrlValidator.parseSafeHttpsBaseUrl(rawUrl);
     if (baseUri == null) {
-      throw const SummaryException(
-        'summary_failed',
-        'Invalid HTTPS summary URL',
-      );
+      throw const SummaryException('summary_failed', 'Invalid HTTPS summary URL');
     }
 
     final apiKey = secrets.summaryApiKey.trim();
@@ -80,8 +77,7 @@ class DastresaSummaryClient implements SummaryProvider {
         if (ok && summary != null && summary.trim().isNotEmpty) {
           return summary.trim();
         }
-        final code =
-            data['error']?.toString() ??
+        final code = data['error']?.toString() ??
             data['code']?.toString() ??
             'summary_failed';
         throw SummaryException(_normalizeCode(code));

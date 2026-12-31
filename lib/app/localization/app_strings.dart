@@ -376,8 +376,7 @@ const Map<String, String> _faStrings = {
   'about_perm_privacy_title': 'امنیت کلیدها و قفل تنظیمات',
   'about_perm_privacy_body': 'کلیدهای API و کد پین محافظ تنظیمات به‌صورت رمزگذاری‌شده فقط روی دستگاه ذخیره می‌شوند و صفحات ورود رمز از اسکرین‌شات محافظت می‌گردند.',
   'about_accessibility_title': 'امکانات دسترس‌پذیری مطالعه',
-  'about_accessibility_body':
-      'شامل پریست‌های کاربردی و غیرپزشکی برای تمرکز بیشتر، متن درشت و کنتراست بالا، صفحه‌خوان، خواندن ساده و روان، نور ملایم، کنترل راحت، تفکیک رنگ و میدان دید؛ همراه با متن تطبیقی، خط‌کش مطالعه، کارت نقل‌قول و خوانش صوتی فارسی.',
+  'about_accessibility_body': 'شامل پریست‌های کاربردی و غیرپزشکی برای تمرکز بیشتر، متن درشت و کنتراست بالا، صفحه‌خوان، خواندن ساده و روان، نور ملایم، کنترل راحت، تفکیک رنگ و میدان دید؛ همراه با متن تطبیقی، خط‌کش مطالعه، کارت نقل‌قول و خوانش صوتی فارسی.',
   'about_website_title': 'سایت اصلی دسترسا',
   'about_website_desc': 'برای آشنایی بیشتر با نسخه وب، افزونه مرورگر و راهنمای دسترسا به وب‌سایت رسمی سر بزنید.',
   'about_open_website': 'مشاهده سایت اصلی dastresa.ir',
@@ -422,7 +421,8 @@ const Map<String, String> _faStrings = {
   'paper_mode': 'مطالعه کاغذی',
   'paper_mode_on': 'حالت مطالعه کاغذی فعال شد',
   'paper_mode_off': 'حالت مطالعه کاغذی خاموش شد',
-  'paper_mode_hint': 'نمایش تک‌صفحه و ثابت بدون انیمیشن ورق‌زدن یا پیمایش خودکار',
+  'paper_mode_hint':
+      'نمایش تک‌صفحه و ثابت بدون انیمیشن ورق‌زدن یا پیمایش خودکار',
   'paper_mode_exit': 'خروج از کاغذی',
   'paper_mode_viewport_prev': 'بخش قبلی صفحه',
   'paper_mode_viewport_next': 'بخش بعدی صفحه',
@@ -783,8 +783,7 @@ const Map<String, String> _enStrings = {
   'about_perm_privacy_title': 'Local key & PIN protection',
   'about_perm_privacy_body': 'API keys and your caregiver PIN stay encrypted on your device, and PIN/settings screens are shielded against screenshots.',
   'about_accessibility_title': 'Reading Accessibility Features',
-  'about_accessibility_body':
-      'Includes practical, non-clinical presets for focus, larger high-contrast text, screen-reader navigation, simplified and fluent reading, gentle lighting, motor comfort, color distinction, and field of view — alongside adaptive reflow, a reading ruler, quote cards, and Persian TTS.',
+  'about_accessibility_body': 'Includes practical, non-clinical presets for focus, larger high-contrast text, screen-reader navigation, simplified and fluent reading, gentle lighting, motor comfort, color distinction, and field of view — alongside adaptive reflow, a reading ruler, quote cards, and Persian TTS.',
   'about_website_title': 'Official Dastresa Website',
   'about_website_desc': 'Visit the official website to explore Dastresa web tools, browser extension, and accessibility guides.',
   'about_open_website': 'Visit dastresa.ir',
@@ -830,7 +829,8 @@ const Map<String, String> _enStrings = {
   'paper_mode': 'Paper Mode',
   'paper_mode_on': 'Paper Reading Mode turned on',
   'paper_mode_off': 'Paper Reading Mode turned off',
-  'paper_mode_hint': 'Static single-page reading without slide animations or auto-scroll',
+  'paper_mode_hint':
+      'Static single-page reading without slide animations or auto-scroll',
   'paper_mode_exit': 'Exit Paper Mode',
   'paper_mode_viewport_prev': 'Previous page section',
   'paper_mode_viewport_next': 'Next page section',
