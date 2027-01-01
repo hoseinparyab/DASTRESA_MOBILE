@@ -97,6 +97,7 @@ enum _ReaderMenuAction {
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   final PdfViewerController _pdfController = PdfViewerController();
+  final GlobalKey _pdfViewerKey = GlobalKey();
   final GlobalKey<AdaptiveReaderViewState> _adaptiveViewKey =
       GlobalKey<AdaptiveReaderViewState>();
   final ReadingSessionController _sessionController =
@@ -1818,13 +1819,54 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     await _pdfController.goTo(matrix, duration: Duration.zero);
   }
 
+  Future<void> _fitPdfPageToViewport({
+    Duration duration = Duration.zero,
+  }) async {
+    if (!mounted || _reflow || !_pdfController.isReady) return;
+    final layout = _pdfController.layout;
+    final layouts = layout.pageLayouts;
+    if (_page < 1 || _page > layouts.length) return;
+    final pageRect = layouts[_page - 1];
+    final viewSize = _pdfController.viewSize;
+    if (viewSize.width <= 0 ||
+        viewSize.height <= 0 ||
+        pageRect.width <= 0 ||
+        pageRect.height <= 0) {
+      return;
+    }
+    final margin = layout.margin;
+    final fitZoom = math
+        .min(
+          viewSize.width / (pageRect.width + margin * 2),
+          viewSize.height / (pageRect.height + margin * 2),
+        )
+        .clamp(_pdfController.minScale, _pdfController.maxScale)
+        .toDouble();
+    final matrix = _pdfController.calcMatrixFor(pageRect.center, zoom: fitZoom);
+    await _pdfController.goTo(matrix, duration: duration);
+  }
+
   Future<void> _togglePaperMode() async {
-    final before = ref.read(settingsControllerProvider).paperMode;
-    await ref.read(settingsControllerProvider.notifier).togglePaperMode();
-    if (!mounted) return;
+    final docId = _documentId ?? sha256Hex(widget.path);
+    final bookRepo = ref.read(bookProfileRepositoryProvider);
+    final bookProfile = bookRepo.loadSync(docId);
+    final globalSettings = ref.read(settingsControllerProvider);
+    final before = bookProfile?.paperMode ?? globalSettings.paperMode;
     final after = !before;
+    if (bookProfile?.paperMode != null) {
+      await bookRepo.save(
+        bookProfile!.copyWith(
+          paperMode: after,
+          updatedAtUtc: DateTime.now().toUtc(),
+        ),
+      );
+    } else {
+      await ref.read(settingsControllerProvider.notifier).setPaperMode(after);
+    }
+    if (!mounted) return;
     setState(() {
-      if (!after) _paperFreeZoom = false;
+      _paperFreeZoom = false;
+      _pdfVisualZoomFactor = 1.0;
     });
     _sessionController.sync(isPaperMode: after, paperFreeZoom: false);
     final message = context.strings[after ? 'paper_mode_on' : 'paper_mode_off'];
@@ -1843,9 +1885,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     );
     if (!_reflow) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pdfController.isReady) {
+        if (!mounted || _reflow || !_pdfController.isReady) return;
+        if (after) {
+          unawaited(_fitPdfPageToViewport(duration: Duration.zero));
+        } else {
           unawaited(
-            _pdfController.goToPage(pageNumber: _page, duration: Duration.zero),
+            _applyPdfZoom(
+              zoomFactorOverride: 1.0,
+              jumpToPage: _page,
+              duration: Duration.zero,
+            ),
           );
         }
       });
@@ -2556,10 +2605,34 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
         return;
       case _ReaderMenuAction.invert:
-        await controller.toggleInvertPdf();
+        final docId = _documentId ?? sha256Hex(widget.path);
+        final bookRepo = ref.read(bookProfileRepositoryProvider);
+        final bookProfile = bookRepo.loadSync(docId);
+        if (bookProfile?.invertPdf != null) {
+          await bookRepo.save(
+            bookProfile!.copyWith(
+              invertPdf: !bookProfile.invertPdf!,
+              updatedAtUtc: DateTime.now().toUtc(),
+            ),
+          );
+        } else {
+          await controller.toggleInvertPdf();
+        }
         return;
       case _ReaderMenuAction.contrast:
-        await controller.toggleHighContrastPdf();
+        final docId = _documentId ?? sha256Hex(widget.path);
+        final bookRepo = ref.read(bookProfileRepositoryProvider);
+        final bookProfile = bookRepo.loadSync(docId);
+        if (bookProfile?.highContrastPdf != null) {
+          await bookRepo.save(
+            bookProfile!.copyWith(
+              highContrastPdf: !bookProfile.highContrastPdf!,
+              updatedAtUtc: DateTime.now().toUtc(),
+            ),
+          );
+        } else {
+          await controller.toggleHighContrastPdf();
+        }
         return;
       case _ReaderMenuAction.fitWidth:
         await _applyPdfFitWidth();
@@ -2723,20 +2796,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       settingsWithBookOverrides,
       system: SystemAccessibilitySnapshot.maybeOf(context),
     );
-    ref.listen<bool>(settingsControllerProvider.select((s) => s.paperMode), (
-      _,
-      nextPaperMode,
-    ) {
-      if (!mounted) return;
-      _sessionController.sync(
-        isPaperMode: nextPaperMode,
-        paperFreeZoom: nextPaperMode ? _paperFreeZoom : false,
-      );
-      if (!nextPaperMode && _paperFreeZoom) {
-        setState(() => _paperFreeZoom = false);
-      }
-    });
     final settings = resolved.effectiveSettings;
+    if (_sessionController.isPaperMode != settings.paperMode) {
+      final effectivePaperMode = settings.paperMode;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _sessionController.sync(
+          isPaperMode: effectivePaperMode,
+          paperFreeZoom: effectivePaperMode ? _paperFreeZoom : false,
+        );
+        if (!effectivePaperMode && _paperFreeZoom) {
+          setState(() => _paperFreeZoom = false);
+        }
+      });
+    }
     _syncBreakTimer(settings.studyBreakMinutes);
     final palette = ReaderPalette.of(settings.themeId);
     final fa = settings.language == AppLanguage.fa;
@@ -3667,11 +3740,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final pdfMargin = _chromeVisible
         ? settings.readerMargin.clamp(8.0, 48.0).toDouble()
         : 0.0;
+    final pdfBackground =
+        settings.paperMode &&
+            !palette.isDark &&
+            !settings.invertPdf &&
+            !settings.highContrastPdf
+        ? const Color(0xFFEAE4D9)
+        : palette.background;
     Widget viewer = PdfViewer(
       _documentRef ?? PdfDocumentRefDirect(document, autoDispose: false),
+      key: _pdfViewerKey,
       controller: _pdfController,
       params: PdfViewerParams(
-        backgroundColor: palette.background,
+        backgroundColor: pdfBackground,
         layoutStrategy: (settings.paperMode && !_paperFreeZoom)
             ? SequentialPagesLayout(fitMode: PdfFitMode.fit, margin: pdfMargin)
             : SequentialPagesLayout(margin: pdfMargin),
@@ -3889,11 +3970,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted || !pdf.isReady) return;
     final settings = ref.read(settingsControllerProvider);
     try {
-      final effectiveDuration = (settings.paperMode || settings.reduceMotion)
+      final isPaperMode = _effectivePaperMode;
+      final effectiveDuration = (isPaperMode || settings.reduceMotion)
           ? Duration.zero
           : duration;
       if (shouldApplyFitWidthZoom(
-        paperMode: settings.paperMode,
+        paperMode: isPaperMode,
         paperFreeZoom: _paperFreeZoom,
         zoomFactorOverride: zoomFactorOverride,
       )) {
@@ -3932,9 +4014,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  bool get _effectivePaperMode {
+    final docId = _documentId ?? sha256Hex(widget.path);
+    final bookProfile = ref.read(bookProfileRepositoryProvider).loadSync(docId);
+    return bookProfile?.paperMode ??
+        ref.read(settingsControllerProvider).paperMode;
+  }
+
   Future<void> _stepPdfVisualZoom(double delta) async {
     final next = (_pdfVisualZoomFactor + delta).clamp(0.7, 3.0).toDouble();
-    setState(() => _pdfVisualZoomFactor = next);
+    final unlockPaperFreeZoom =
+        _effectivePaperMode && !_paperFreeZoom && next > 1.05;
+    setState(() {
+      _pdfVisualZoomFactor = next;
+      if (unlockPaperFreeZoom) {
+        _paperFreeZoom = true;
+      }
+    });
+    if (unlockPaperFreeZoom) {
+      _sessionController.sync(paperFreeZoom: true);
+    }
     await _applyPdfZoom(zoomFactorOverride: next);
   }
 
@@ -3949,12 +4048,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
       return;
     }
+    final unlockPaperFreeZoom = _effectivePaperMode && !_paperFreeZoom;
     setState(() {
       _pdfVisualZoomFactor = 1.0;
-      if (settings.paperMode && !_paperFreeZoom) {
+      if (unlockPaperFreeZoom) {
         _paperFreeZoom = true;
       }
     });
+    if (unlockPaperFreeZoom) {
+      _sessionController.sync(paperFreeZoom: true);
+    }
     if (!_reflowOnPdfTypography) {
       const fitWidthScale = 24 / 18;
       await ref
@@ -4707,11 +4810,29 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                               tooltip: _paperFreeZoom
                                   ? strings['paper_mode_fit_page']
                                   : strings['paper_mode_free_zoom'],
-                              onPressed: () => setState(() {
+                              onPressed: () {
                                 final next = !_paperFreeZoom;
-                                _paperFreeZoom = next;
+                                setState(() {
+                                  _paperFreeZoom = next;
+                                  if (!next) _pdfVisualZoomFactor = 1.0;
+                                });
                                 _sessionController.sync(paperFreeZoom: next);
-                              }),
+                                if (!next) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (mounted &&
+                                        !_reflow &&
+                                        _pdfController.isReady) {
+                                      unawaited(
+                                        _fitPdfPageToViewport(
+                                          duration: Duration.zero,
+                                        ),
+                                      );
+                                    }
+                                  });
+                                }
+                              },
                               icon: Icon(
                                 _paperFreeZoom
                                     ? Icons.pan_tool_rounded
