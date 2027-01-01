@@ -216,7 +216,7 @@ class UnifiedNotesHubService {
       case HubItemKind.bookmark:
         await _annotations.remove(item.documentId, item.id);
       case HubItemKind.highlight:
-        await PdfHighlightStore.delete(item.documentId, item.id);
+        await PdfHighlightStore.delete(item.documentId, item.id, prefs: _prefs);
       case HubItemKind.ocrQuote:
         await RegionQuoteStore.deleteMatch(
           path: item.documentPath,

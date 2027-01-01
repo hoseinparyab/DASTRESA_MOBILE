@@ -1656,6 +1656,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
       }
       await _loadHighlights(document, documentId);
+      if (_hasStartedStudyForDoc &&
+          mounted &&
+          identical(document, _document) &&
+          _studyTracker.snapshot.documentId != documentId) {
+        final currentMode = _studyTracker.snapshot.mode;
+        final currentGoal = _studyTracker.snapshot.focusGoalMinutes;
+        unawaited(
+          _studyTracker.start(
+            documentId: documentId,
+            mode: currentMode,
+            focusGoalMinutes: currentGoal,
+          ),
+        );
+      }
     } catch (_) {
       // Leave highlights unavailable if the document hash could not be read.
     }
@@ -1694,6 +1708,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final number = _pdfController.pageNumber;
     if (number == null || number < 1 || number > _pageCount) return;
     if (number == _page) return;
+    _studyTracker.recordInteraction();
 
     setState(() {
       _page = number;
@@ -2514,7 +2529,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _showToc() async {
     final document = _document;
     if (document == null) return;
-    final outline = await document.loadOutline();
+    List<PdfOutlineNode> outline;
+    try {
+      outline = await document.loadOutline();
+    } catch (_) {
+      outline = const [];
+    }
     if (!mounted) return;
     final strings = context.strings;
     final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
@@ -2632,57 +2652,87 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _showRegionQuotes() async {
-    final quotes = await RegionQuoteStore.load(widget.path);
+    var quotes = (await RegionQuoteStore.load(widget.path)).reversed
+        .toList(growable: false);
     if (!mounted) return;
     final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
-    bool shareQuote = false;
-    final orderedQuotes = quotes.reversed.toList(growable: false);
+    String action = 'jump';
     final selected = await showModalBottomSheet<RegionQuote>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: orderedQuotes.isEmpty ? 2 : orderedQuotes.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: quotes.isEmpty ? 2 : quotes.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return ListTile(
+                  title: Text(fa ? 'نقل‌قول‌های ذخیره‌شده' : 'Saved quotes'),
+                );
+              }
+              if (quotes.isEmpty) {
+                return ListTile(
+                  title: Text(
+                    fa ? 'نقل‌قولی ذخیره نشده است' : 'No saved quotes',
+                  ),
+                );
+              }
+              final quote = quotes[index - 1];
               return ListTile(
-                title: Text(fa ? 'نقل‌قول‌های ذخیره‌شده' : 'Saved quotes'),
-              );
-            }
-            if (orderedQuotes.isEmpty) {
-              return ListTile(
-                title: Text(fa ? 'نقل‌قولی ذخیره نشده است' : 'No saved quotes'),
-              );
-            }
-            final quote = orderedQuotes[index - 1];
-            return ListTile(
-              title: Text(
-                quote.text,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                fa
-                    ? 'صفحه ${toPersianDigits("${quote.page}")}'
-                    : 'Page ${quote.page}',
-              ),
-              trailing: IconButton(
-                tooltip: fa ? 'ساخت و اشتراک تصویر' : 'Create and share image',
-                icon: const Icon(Icons.share_rounded),
-                onPressed: () {
-                  shareQuote = true;
+                title: Text(
+                  quote.text,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  fa
+                      ? 'صفحه ${toPersianDigits("${quote.page}")}'
+                      : 'Page ${quote.page}',
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: fa
+                          ? 'ساخت و اشتراک تصویر'
+                          : 'Create and share image',
+                      icon: const Icon(Icons.share_rounded),
+                      onPressed: () {
+                        action = 'share';
+                        Navigator.pop(ctx, quote);
+                      },
+                    ),
+                    IconButton(
+                      tooltip: fa ? 'حذف نقل‌قول' : 'Delete quote',
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      onPressed: () async {
+                        await RegionQuoteStore.deleteMatch(
+                          path: widget.path,
+                          page: quote.page,
+                          text: quote.text,
+                        );
+                        setSheetState(() {
+                          quotes = quotes
+                              .where((q) => q != quote)
+                              .toList(growable: false);
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                onTap: () {
+                  action = 'jump';
                   Navigator.pop(ctx, quote);
                 },
-              ),
-              onTap: () => Navigator.pop(ctx, quote),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
     if (selected != null && mounted) {
-      if (shareQuote) {
+      if (action == 'share') {
         await showHighlightCardSheet(
           context: context,
           initialText: selected.text,
@@ -2690,7 +2740,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           pageNumber: selected.page,
         );
       } else {
-        await _openRegionOcr(selected.page, rect: selected.rect);
+        await _jumpToPageAndFocusAnchor(
+          selected.page,
+          anchorRects: [selected.rect],
+          anchorText: selected.text,
+        );
       }
     }
   }
@@ -2804,11 +2858,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         await _showSummary(rest: true);
         return;
       case _ReaderMenuAction.focusSession:
-        final docId = _documentId ?? sha256Hex(widget.path);
+        final fa =
+            ref.read(settingsControllerProvider).language == AppLanguage.fa;
+        final docId = _activeDocId;
         if (_studySnapshot.isFocusActive) {
           await _studyTracker.endFocus(continueRegular: true);
+          if (mounted) {
+            _showMessage(
+              fa ? 'جلسه تمرکز پایان یافت.' : 'Focus session ended.',
+            );
+          }
         } else {
+          final trackingEnabled = ref
+              .read(studyAnalyticsRepositoryProvider)
+              .loadSettingsSync()
+              .trackingEnabled;
+          if (!trackingEnabled) {
+            if (mounted) {
+              _showMessage(
+                fa
+                    ? 'ثبت زمان مطالعه غیرفعال است؛ از بخش آمار مطالعه آن را فعال کنید.'
+                    : 'Study tracking is paused. Enable it in Study Analytics first.',
+              );
+            }
+            return;
+          }
           await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
+          if (mounted) {
+            _showMessage(
+              fa
+                  ? 'جلسه تمرکز ۲۵ دقیقه‌ای شروع شد.'
+                  : '25-minute focus session started.',
+            );
+          }
         }
         return;
       case _ReaderMenuAction.bookProfile:
@@ -3387,23 +3469,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 Positioned(
                   top: 10,
                   left: 14,
+                  right: 14,
                   child: SafeArea(
-                    child: FocusSessionBar(
-                      snapshot: _studySnapshot,
-                      palette: palette,
-                      fa: fa,
-                      onPauseResume: () {
-                        if (_studySnapshot.isPaused) {
-                          unawaited(_studyTracker.resume());
-                        } else {
-                          unawaited(_studyTracker.pause());
-                        }
-                      },
-                      onEndFocus: () => unawaited(
-                        _studyTracker.endFocus(continueRegular: true),
+                    child: Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: FocusSessionBar(
+                        snapshot: _studySnapshot,
+                        palette: palette,
+                        fa: fa,
+                        onPauseResume: () {
+                          if (_studySnapshot.isPaused) {
+                            unawaited(_studyTracker.resume());
+                          } else {
+                            unawaited(_studyTracker.pause());
+                          }
+                        },
+                        onEndFocus: () => unawaited(
+                          _studyTracker.endFocus(continueRegular: true),
+                        ),
+                        onConfirmContinue: () =>
+                            unawaited(_studyTracker.confirmStillReading()),
                       ),
-                      onConfirmContinue: () =>
-                          unawaited(_studyTracker.confirmStillReading()),
                     ),
                   ),
                 ),

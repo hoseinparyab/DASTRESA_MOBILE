@@ -137,9 +137,10 @@ class BookSummaryScreen extends ConsumerWidget {
     final isFavorite = progress?.isFavorite == true;
     final inQueue = progress?.inReadingQueue == true;
 
+    final pathDocId = sha256Hex(path);
     final totalStudyMs = studyRepo
         .loadSessionsSync()
-        .where((s) => s.documentId == docId)
+        .where((s) => s.documentId == docId || s.documentId == pathDocId)
         .fold<int>(0, (sum, s) => sum + s.activeDurationMs);
 
     final bookQuotes = allQuotes
