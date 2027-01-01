@@ -41,13 +41,15 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
   );
   final FocusNode _searchFocusNode = FocusNode();
   Timer? _debounce;
-  Timer? _focusTimer;
+  Animation<double>? _routeAnimation;
+  bool _focusScheduled = false;
   String _query = '';
   _SearchTab _tab = _SearchTab.all;
   int _passageLimit = 25;
   int _searchToken = 0;
   int _unindexedCount = 0;
   bool _searching = false;
+  List<HubItem>? _cachedNotes;
   List<GlobalSearchResult> _books = const [];
   List<GlobalSearchResult> _passages = const [];
   List<GlobalSearchResult> _notes = const [];
@@ -67,18 +69,35 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
       _query = widget.initialQuery;
       WidgetsBinding.instance.addPostFrameCallback((_) => _runSearch());
     }
-    // Defer IME keyboard focus until after the bottom-sheet entrance finishes
-    // so both animations do not compete for the same frames.
-    _focusTimer = Timer(const Duration(milliseconds: 240), () {
-      if (mounted) {
-        _searchFocusNode.requestFocus();
-      }
-    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_focusScheduled) return;
+    _focusScheduled = true;
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim == null || anim.status == AnimationStatus.completed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+    } else {
+      _routeAnimation = anim;
+      anim.addStatusListener(_onRouteAnimationStatus);
+    }
+  }
+
+  void _onRouteAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
+      _routeAnimation = null;
+      if (mounted) _searchFocusNode.requestFocus();
+    }
   }
 
   @override
   void dispose() {
-    _focusTimer?.cancel();
+    _routeAnimation?.removeStatusListener(_onRouteAnimationStatus);
     _debounce?.cancel();
     _searchFocusNode.dispose();
     _controller.dispose();
@@ -109,15 +128,23 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
     if (rawQuery.isEmpty) return;
 
     setState(() => _searching = true);
+    // Yield one frame so the loading state / IME frame paints cleanly before
+    // scanning offline book titles and indexed passages.
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted || token != _searchToken) return;
+
     final settings = ref.read(settingsControllerProvider);
     final progressRepo = ref.read(readingProgressRepositoryProvider);
     final indexRepo = ref.read(searchIndexRepositoryProvider);
     final hubService = ref.read(unifiedNotesHubProvider);
+    final deviceFiles = ref.read(deviceLibraryControllerProvider).files;
     final recents = settings.recentDocuments;
 
-    // 1. Books (titles)
+    // 1. Books (titles across recent library + discovered device PDFs)
     final bookHits = <GlobalSearchResult>[];
+    final seenPaths = <String>{};
     for (final doc in recents) {
+      seenPaths.add(doc.path);
       final cleanTitle = doc.title.replaceAll(
         RegExp(r'\.pdf$', caseSensitive: false),
         '',
@@ -134,6 +161,27 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
           documentTitle: cleanTitle,
           documentPath: doc.path,
           snippet: cleanTitle,
+          matchStart: hits.first.start,
+          matchEnd: hits.first.end,
+        ),
+      );
+    }
+    for (final f in deviceFiles) {
+      if (!seenPaths.add(f.path)) continue;
+      final cleanTitle = f.displayTitle;
+      final hits = findNormalizedMatches(cleanTitle, rawQuery, maxMatches: 1);
+      if (hits.isEmpty) continue;
+      final docId =
+          progressRepo.findByPathSync(f.path)?.documentId ?? sha256Hex(f.path);
+      bookHits.add(
+        GlobalSearchResult(
+          kind: GlobalSearchResultKind.book,
+          documentId: docId,
+          documentTitle: cleanTitle,
+          documentPath: f.path,
+          snippet: f.folder.isNotEmpty
+              ? '$cleanTitle · ${f.folder}'
+              : cleanTitle,
           matchStart: hits.first.start,
           matchEnd: hits.first.end,
         ),
@@ -170,8 +218,11 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
       limit: _passageLimit,
     );
 
-    // 3. Notes & Highlights
-    final allNotes = await hubService.loadAll(recentDocuments: recents);
+    // 3. Notes & Highlights (cached per sheet open to avoid re-hashing PDFs
+    // on every search query).
+    final allNotes = _cachedNotes ??= await hubService.loadAll(
+      recentDocuments: recents,
+    );
     if (!mounted || token != _searchToken) return;
     final filteredNotes = applyHubFilterAndSort(
       allNotes,
@@ -363,6 +414,8 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
                     )
                   : ListView.builder(
                       controller: scrollController,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
                       itemCount: visible.length,
                       itemBuilder: (context, idx) {

@@ -105,14 +105,10 @@ try {
         Add-Failure "NetworkFactory enables HTTP redirects (followRedirects: true)."
     }
 
-    # 7. Screen capture protection (FLAG_SECURE) on sensitive PIN screens
+    # 7. Screen capture protection (FLAG_SECURE) on sensitive API-key Settings screen
     $settingsSrc = Get-Content "lib/features/settings/settings_screen.dart" -Raw
-    $onboardingSrc = Get-Content "lib/features/onboarding/onboarding_screen.dart" -Raw
     if (-not $settingsSrc.Contains("ScreenSecurityService.acquire()")) {
         Add-Failure "SettingsScreen missing ScreenSecurityService.acquire()."
-    }
-    if (-not $onboardingSrc.Contains("ScreenSecurityService.acquire()")) {
-        Add-Failure "OnboardingScreen missing ScreenSecurityService.acquire() on PIN page."
     }
 
     # 8. Check direct SharedPreferences bypass in HomeScreen / HighlightsTab

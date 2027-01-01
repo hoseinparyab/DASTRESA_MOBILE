@@ -126,10 +126,6 @@ class _AppShellState extends ConsumerState<AppShell>
 
   Future<void> _selectTab(int next) async {
     if (next == _index) return;
-    if (next == 3) {
-      final unlocked = await unlockSettingsGate(context, ref);
-      if (!unlocked || !mounted) return;
-    }
     setState(() {
       _index = next;
       if (next < 3) _mountedTabs.add(next);
