@@ -34,7 +34,7 @@ try {
 
     # 2b. Verify AppConfig.geminiApiKey never hardcodes a default value
     $appConfigSrc = Get-Content "lib/core/config/app_config.dart" -Raw
-    if ($appConfigSrc -notmatch "String\.fromEnvironment\(\s*'GEMINI_API_KEY'\s*,\s*defaultValue:\s*''\s*\)") {
+    if ($appConfigSrc -notmatch "String\.fromEnvironment\(\s*'GEMINI_API_KEY'\s*,\s*defaultValue:\s*'',?\s*\)") {
         Add-Failure "AppConfig.geminiApiKey must default to empty string via String.fromEnvironment."
     }
 

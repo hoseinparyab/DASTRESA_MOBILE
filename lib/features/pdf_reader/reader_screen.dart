@@ -15,6 +15,7 @@ import '../../app/localization/app_strings.dart';
 import '../../core/widgets/dastresa_loading.dart';
 import '../../app/providers.dart';
 import '../../app/theme/app_theme.dart';
+import '../../core/config/app_config.dart';
 import '../../core/contracts/speech_engine.dart';
 import '../../core/contracts/summary_provider.dart';
 import '../../core/contracts/word_meaning_provider.dart';
@@ -2039,6 +2040,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _speakFromReflowAnchor(AdaptiveAnchor anchor) async {
+    if (!AppConfig.ttsEnabledInBeta) {
+      _showMessage(context.strings['tts_beta_disabled']);
+      return;
+    }
     final page = anchor.sourcePage;
     AdaptivePageData? pageData = _adaptivePageCache[page];
     if (pageData == null) {
@@ -2081,6 +2086,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _toggleSpeech() async {
+    if (!AppConfig.ttsEnabledInBeta) {
+      _showMessage(context.strings['tts_beta_disabled']);
+      return;
+    }
     final engine = ref.read(speechEngineProvider);
     if (_speech.isBusy) {
       _autoContinue = false;
@@ -2832,11 +2841,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     ),
                     IconButton(
                       onPressed: _loading ? null : _toggleSpeech,
-                      tooltip: _speech.isBusy
+                      tooltip: !AppConfig.ttsEnabledInBeta
+                          ? strings['tts_beta_disabled']
+                          : _speech.isBusy
                           ? strings['reader_tts_stop']
                           : strings['reader_tts_play'],
                       icon: Icon(
-                        _speech.isBusy
+                        !AppConfig.ttsEnabledInBeta
+                            ? Icons.voice_over_off_outlined
+                            : _speech.isBusy
                             ? Icons.stop_circle_outlined
                             : Icons.record_voice_over_rounded,
                         size: 27,
@@ -4759,6 +4772,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                       ],
                       FilledButton.tonalIcon(
                         onPressed: _toggleSpeech,
+                        style: AppConfig.ttsEnabledInBeta
+                            ? null
+                            : FilledButton.styleFrom(
+                                foregroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
                         icon: _speech.isPreparing
                             ? const SizedBox(
                                 width: 20,
@@ -4768,12 +4788,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                                 ),
                               )
                             : Icon(
-                                _speech.isBusy
+                                !AppConfig.ttsEnabledInBeta
+                                    ? Icons.voice_over_off_outlined
+                                    : _speech.isBusy
                                     ? Icons.stop_rounded
                                     : Icons.record_voice_over_rounded,
                               ),
                         label: Text(
-                          _speech.isPreparing
+                          !AppConfig.ttsEnabledInBeta
+                              ? (fa
+                                    ? '${strings['reader_tts_play']} (بتا)'
+                                    : '${strings['reader_tts_play']} (Beta)')
+                              : _speech.isPreparing
                               ? strings['reader_tts_preparing']
                               : _speech.isBusy
                               ? strings['reader_tts_stop']

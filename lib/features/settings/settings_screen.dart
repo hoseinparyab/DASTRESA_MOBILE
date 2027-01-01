@@ -535,116 +535,156 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onSelectionChanged: (sel) =>
                 controller.setStudyBreakMinutes(sel.first),
           ),
-          const SizedBox(height: 8),
-          _SwitchTile(
-            title: strings['settings_auto_advance'],
-            value: settings.autoAdvancePages,
-            onChanged: (value) =>
-                controller.patch((s) => s.copyWith(autoAdvancePages: value)),
-          ),
-          _SwitchTile(
-            title: strings['settings_tts_preload'],
-            value: settings.ttsPreload,
-            onChanged: (value) =>
-                controller.patch((s) => s.copyWith(ttsPreload: value)),
-          ),
+          if (AppConfig.ttsEnabledInBeta) ...[
+            const SizedBox(height: 8),
+            _SwitchTile(
+              title: strings['settings_auto_advance'],
+              value: settings.autoAdvancePages,
+              onChanged: (value) =>
+                  controller.patch((s) => s.copyWith(autoAdvancePages: value)),
+            ),
+            _SwitchTile(
+              title: strings['settings_tts_preload'],
+              value: settings.ttsPreload,
+              onChanged: (value) =>
+                  controller.patch((s) => s.copyWith(ttsPreload: value)),
+            ),
+          ],
         ],
       ),
       (_) => _Section(
         title: strings['settings_tts'],
         icon: Icons.record_voice_over_rounded,
-        children: [
-          Text(strings['settings_tts_desc'], style: theme.textTheme.bodySmall),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _baseUrlController,
-            keyboardType: TextInputType.url,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_base_url'],
-              hintText: 'https://tts.example.com',
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _usernameController,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_username'],
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _passwordController,
-            obscureText: !_showPassword,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_password'],
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _showPassword = !_showPassword),
-                tooltip: _showPassword
-                    ? strings['settings_hide_password']
-                    : strings['settings_show_password'],
-                icon: Icon(
-                  _showPassword
-                      ? Icons.visibility_off_rounded
-                      : Icons.visibility_rounded,
+        children: !AppConfig.ttsEnabledInBeta
+            ? [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.55,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: theme.dividerColor),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.voice_over_off_outlined,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          strings['tts_beta_disabled'],
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            height: 1.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final saveButton = OutlinedButton(
-                onPressed: _savingTts || _testingTts ? null : _saveTts,
-                child: _savingTts
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.4),
-                      )
-                    : Text(strings['save']),
-              );
-              final testButton = ElevatedButton(
-                onPressed: _savingTts || _testingTts ? null : _testTts,
-                child: _testingTts
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.4),
-                      )
-                    : Text(strings['settings_test_tts']),
-              );
-              if (constraints.maxWidth < 420) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    saveButton,
-                    const SizedBox(height: 12),
-                    testButton,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: saveButton),
-                  const SizedBox(width: 12),
-                  Expanded(child: testButton),
-                ],
-              );
-            },
-          ),
-        ],
+              ]
+            : [
+                Text(
+                  strings['settings_tts_desc'],
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _baseUrlController,
+                  keyboardType: TextInputType.url,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_base_url'],
+                    hintText: 'https://tts.example.com',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _usernameController,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_username'],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _passwordController,
+                  obscureText: !_showPassword,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_password'],
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setState(() => _showPassword = !_showPassword),
+                      tooltip: _showPassword
+                          ? strings['settings_hide_password']
+                          : strings['settings_show_password'],
+                      icon: Icon(
+                        _showPassword
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final saveButton = OutlinedButton(
+                      onPressed: _savingTts || _testingTts ? null : _saveTts,
+                      child: _savingTts
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                              ),
+                            )
+                          : Text(strings['save']),
+                    );
+                    final testButton = ElevatedButton(
+                      onPressed: _savingTts || _testingTts ? null : _testTts,
+                      child: _testingTts
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                              ),
+                            )
+                          : Text(strings['settings_test_tts']),
+                    );
+                    if (constraints.maxWidth < 420) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          saveButton,
+                          const SizedBox(height: 12),
+                          testButton,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: saveButton),
+                        const SizedBox(width: 12),
+                        Expanded(child: testButton),
+                      ],
+                    );
+                  },
+                ),
+              ],
       ),
       (_) => _Section(
         title: strings['settings_summary'],

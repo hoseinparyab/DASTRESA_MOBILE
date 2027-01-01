@@ -15,16 +15,26 @@ class AppConfig {
   AppConfig._();
 
   static const String appVersion = '0.1.0';
+
+  /// Disables TTS playback and setup in beta while keeping code ready for the
+  /// official release.
+  static const bool ttsEnabledInBeta = false;
   static const String privacyPolicyUrl = 'https://dastresa.ir/privacy';
   static const String websiteUrl = 'https://dastresa.ir/';
 
   /// Private Gradio Persian Neural TTS endpoint. Empty by default.
-  static const String ttsBaseUrl =
-      String.fromEnvironment('TTS_BASE_URL', defaultValue: '');
-  static const String ttsUsername =
-      String.fromEnvironment('TTS_USERNAME', defaultValue: '');
-  static const String ttsPassword =
-      String.fromEnvironment('TTS_PASSWORD', defaultValue: '');
+  static const String ttsBaseUrl = String.fromEnvironment(
+    'TTS_BASE_URL',
+    defaultValue: '',
+  );
+  static const String ttsUsername = String.fromEnvironment(
+    'TTS_USERNAME',
+    defaultValue: '',
+  );
+  static const String ttsPassword = String.fromEnvironment(
+    'TTS_PASSWORD',
+    defaultValue: '',
+  );
 
   /// Free-tier summarization backend.
   static const String summaryBaseUrl = String.fromEnvironment(
@@ -33,10 +43,13 @@ class AppConfig {
   );
 
   /// Official Google Gemini REST API origin for optional in-reader word lookup.
-  static const String geminiBaseUrl = 'https://generativelanguage.googleapis.com';
+  static const String geminiBaseUrl =
+      'https://generativelanguage.googleapis.com';
   static const String geminiModel = 'gemini-3.5-flash-lite';
-  static const String geminiApiKey =
-      String.fromEnvironment('GEMINI_API_KEY', defaultValue: '');
+  static const String geminiApiKey = String.fromEnvironment(
+    'GEMINI_API_KEY',
+    defaultValue: '',
+  );
 
   /// Default synthesis parameters from the API contract.
   static const double ttsTemperature = 0.3;
