@@ -16,6 +16,7 @@ import '../../core/widgets/adaptive_content.dart';
 import '../about/about_screen.dart';
 import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
+import '../beta/beta_feedback_sheet.dart';
 
 /// Opens Settings directly without a PIN lock.
 Future<void> openSettingsScreen(BuildContext context, WidgetRef ref) async {
@@ -868,6 +869,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 icon: const Icon(Icons.verified_user_outlined),
                 label: Text(strings['settings_open_about']),
               ),
+              if (AppConfig.isBeta)
+                FilledButton.tonalIcon(
+                  onPressed: () => showBetaFeedbackSheet(
+                    context,
+                    fa: settings.language == AppLanguage.fa,
+                  ),
+                  icon: const Icon(Icons.feedback_outlined),
+                  label: Text(
+                    settings.language == AppLanguage.fa
+                        ? 'ارسال بازخورد نسخهٔ بتا'
+                        : 'Send Beta feedback',
+                  ),
+                ),
               FilledButton.tonalIcon(
                 onPressed: () => _openHttpsLink(AppConfig.websiteUrl),
                 icon: const Icon(Icons.public_rounded),

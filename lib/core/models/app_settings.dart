@@ -141,6 +141,7 @@ class AppSettings {
     this.acknowledgedDictionaryNotice = false,
     this.devicePdfPromptDismissed = false,
     this.appTourCompleted = false,
+    this.betaWelcomeDismissed = false,
     this.librarySortMode = 'recent',
     this.libraryGroupMode = 'none',
     this.contacts = const [],
@@ -209,6 +210,7 @@ class AppSettings {
   final bool acknowledgedDictionaryNotice;
   final bool devicePdfPromptDismissed;
   final bool appTourCompleted;
+  final bool betaWelcomeDismissed;
   final String librarySortMode;
   final String libraryGroupMode;
   final List<QuickContact> contacts;
@@ -253,6 +255,7 @@ class AppSettings {
     bool? acknowledgedDictionaryNotice,
     bool? devicePdfPromptDismissed,
     bool? appTourCompleted,
+    bool? betaWelcomeDismissed,
     String? librarySortMode,
     String? libraryGroupMode,
     List<QuickContact>? contacts,
@@ -312,6 +315,7 @@ class AppSettings {
       devicePdfPromptDismissed:
           devicePdfPromptDismissed ?? this.devicePdfPromptDismissed,
       appTourCompleted: appTourCompleted ?? this.appTourCompleted,
+      betaWelcomeDismissed: betaWelcomeDismissed ?? this.betaWelcomeDismissed,
       librarySortMode: librarySortMode ?? this.librarySortMode,
       libraryGroupMode: libraryGroupMode ?? this.libraryGroupMode,
       contacts: contacts ?? this.contacts,
@@ -355,6 +359,7 @@ class AppSettings {
     'acknowledgedDictionaryNotice': acknowledgedDictionaryNotice,
     'devicePdfPromptDismissed': devicePdfPromptDismissed,
     'appTourCompleted': appTourCompleted,
+    'betaWelcomeDismissed': betaWelcomeDismissed,
     'librarySortMode': librarySortMode,
     'libraryGroupMode': libraryGroupMode,
     'contacts': contacts.map((c) => c.toJson()).toList(),
@@ -426,6 +431,7 @@ class AppSettings {
       devicePdfPromptDismissed:
           json['devicePdfPromptDismissed'] as bool? ?? false,
       appTourCompleted: json['appTourCompleted'] as bool? ?? false,
+      betaWelcomeDismissed: json['betaWelcomeDismissed'] as bool? ?? false,
       librarySortMode: json['librarySortMode'] as String? ?? 'recent',
       libraryGroupMode: json['libraryGroupMode'] as String? ?? 'none',
       contacts: ((json['contacts'] as List?) ?? const [])

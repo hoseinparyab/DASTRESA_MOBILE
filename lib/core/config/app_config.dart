@@ -14,7 +14,12 @@
 class AppConfig {
   AppConfig._();
 
-  static const String appVersion = '0.1.0';
+  static const String appVersion = '0.1.0-beta.1';
+
+  /// Marks this build as a public Beta release with tester welcome notice and
+  /// explicit, privacy-safe feedback actions.
+  static const bool isBeta = true;
+  static const String feedbackEmail = 'feedback@dastresa.ir';
 
   /// Disables TTS playback and setup in beta while keeping code ready for the
   /// official release.
