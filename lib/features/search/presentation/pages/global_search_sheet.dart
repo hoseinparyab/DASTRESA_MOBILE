@@ -16,11 +16,22 @@ Future<void> showGlobalSearchSheet(
   BuildContext context, {
   String initialQuery = '',
 }) async {
-  await showModalBottomSheet<void>(
+  final selected = await showModalBottomSheet<GlobalSearchResult>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => _GlobalSearchSheet(initialQuery: initialQuery),
+  );
+  if (selected == null || !context.mounted || selected.documentPath.isEmpty) {
+    return;
+  }
+  await PdfDocumentLauncher.openDocument(
+    context,
+    path: selected.documentPath,
+    initialPage: selected.sourcePage ?? 1,
+    initialAnchorText: selected.sourcePage != null
+        ? selected.snippet.replaceAll('…', '').trim()
+        : null,
   );
 }
 
@@ -466,19 +477,7 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
                             ),
                             onTap: item.documentPath.isEmpty
                                 ? null
-                                : () {
-                                    Navigator.of(context).pop();
-                                    PdfDocumentLauncher.openDocument(
-                                      context,
-                                      path: item.documentPath,
-                                      initialPage: item.sourcePage ?? 1,
-                                      initialAnchorText: item.sourcePage != null
-                                          ? item.snippet
-                                                .replaceAll('…', '')
-                                                .trim()
-                                          : null,
-                                    );
-                                  },
+                                : () => Navigator.of(context).pop(item),
                           ),
                         );
                       },

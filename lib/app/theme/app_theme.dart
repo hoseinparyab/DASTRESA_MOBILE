@@ -142,10 +142,7 @@ class ReaderPalette {
     }
   }
 
-  TextStyle bodyStyle({
-    double fontScale = 1.35,
-    double lineHeight = 1.9,
-  }) {
+  TextStyle bodyStyle({double fontScale = 1.35, double lineHeight = 1.9}) {
     return TextStyle(
       fontFamily: 'Vazirmatn',
       fontSize: 18 * fontScale,
@@ -161,8 +158,9 @@ ColorScheme _schemeFor(ReaderPalette p) {
   final primaryContainer = p.isDark
       ? p.accent.withValues(alpha: 0.22)
       : p.accent.withValues(alpha: 0.14);
-  final secondary =
-      p.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D);
+  final secondary = p.isDark
+      ? const Color(0xFF4ADE80)
+      : const Color(0xFF15803D);
   final error = p.isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
   return ColorScheme(
     brightness: brightness,
@@ -213,7 +211,10 @@ ThemeData buildAppTheme(
     scaffoldBackgroundColor: palette.background,
   );
 
-  final tapSize = Size(math.max(56.0, safeMinTarget), math.max(56.0, safeMinTarget));
+  final tapSize = Size(
+    math.max(56.0, safeMinTarget),
+    math.max(56.0, safeMinTarget),
+  );
   final controlTapSize = Size(safeMinTarget, safeMinTarget);
   const rounded = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(18)),
@@ -328,7 +329,9 @@ ThemeData buildAppTheme(
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
-        minimumSize: WidgetStatePropertyAll(Size(safeMinTarget, math.max(50.0, safeMinTarget))),
+        minimumSize: WidgetStatePropertyAll(
+          Size(safeMinTarget, math.max(50.0, safeMinTarget)),
+        ),
         textStyle: const WidgetStatePropertyAll(
           TextStyle(
             fontFamily: 'Vazirmatn',
@@ -460,7 +463,9 @@ ThemeData buildAppTheme(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: palette.isDark ? palette.surface : const Color(0xFF24313D),
+      backgroundColor: palette.isDark
+          ? palette.surface
+          : const Color(0xFF24313D),
       contentTextStyle: const TextStyle(
         fontFamily: 'Vazirmatn',
         color: Colors.white,
@@ -554,56 +559,180 @@ class _NoMotionPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) =>
-      child;
+  ) => child;
 }
 
 /// Gentle cool-paper tint applied to fixed-layout PDF pages in the cool theme.
 const List<double> coolPaperColorMatrix = [
-  0.86, 0.04, 0.02, 0, 10,
-  0.04, 0.89, 0.04, 0, 10,
-  0.03, 0.05, 0.90, 0, 14,
-  0, 0, 0, 1, 0,
+  0.86,
+  0.04,
+  0.02,
+  0,
+  10,
+  0.04,
+  0.89,
+  0.04,
+  0,
+  10,
+  0.03,
+  0.05,
+  0.90,
+  0,
+  14,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Gentle warm-gray tint to soften glare on white fixed-layout PDF pages.
 const List<double> warmGrayColorMatrix = [
-  0.84, 0.06, 0.02, 0, 4,
-  0.05, 0.83, 0.03, 0, 2,
-  0.03, 0.04, 0.80, 0, 0,
-  0, 0, 0, 1, 0,
+  0.84,
+  0.06,
+  0.02,
+  0,
+  4,
+  0.05,
+  0.83,
+  0.03,
+  0,
+  2,
+  0.03,
+  0.04,
+  0.80,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Warm amber-on-dark color matrix for fixed-layout PDFs in amberDark theme.
 const List<double> amberDarkColorMatrix = [
-  -0.96, 0, 0, 0, 247,
-  0, -0.87, 0, 0, 223,
-  0, 0, -0.56, 0, 144,
-  0, 0, 0, 1, 0,
+  -0.96,
+  0,
+  0,
+  0,
+  247,
+  0,
+  -0.87,
+  0,
+  0,
+  223,
+  0,
+  0,
+  -0.56,
+  0,
+  144,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Color matrix that inverts rendered PDF pixels for night reading.
 const List<double> invertColorMatrix = [
-  -1, 0, 0, 0, 255,
-  0, -1, 0, 0, 255,
-  0, 0, -1, 0, 255,
-  0, 0, 0, 1, 0,
+  -1,
+  0,
+  0,
+  0,
+  255,
+  0,
+  -1,
+  0,
+  0,
+  255,
+  0,
+  0,
+  -1,
+  0,
+  255,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
-/// Grayscale + contrast boost used by the low-vision profile.
+/// Grayscale + contrast boost used by high-contrast PDF & magnifier modes.
+/// Uses Rec. 709 luminance weights centered around mid-gray (128) with 2.2x
+/// contrast so faint/gray text becomes darker and sharper while light scanned
+/// backgrounds snap cleanly to white without erasing mid-tone content.
 const List<double> highContrastColorMatrix = [
-  1.5, 1.5, 1.5, 0, -190,
-  1.5, 1.5, 1.5, 0, -190,
-  1.5, 1.5, 1.5, 0, -190,
-  0, 0, 0, 1, 0,
+  0.4677,
+  1.5734,
+  0.1588,
+  0,
+  -153.6,
+  0.4677,
+  1.5734,
+  0.1588,
+  0,
+  -153.6,
+  0.4677,
+  1.5734,
+  0.1588,
+  0,
+  -153.6,
+  0,
+  0,
+  0,
+  1,
+  0,
+];
+
+/// Gentle warm matte-paper tint applied to fixed-layout PDF pages when Paper
+/// Reading Mode is active without invert/contrast/theme-tint overrides.
+/// Keeps dark ink crisp (> 15:1 contrast) while softening harsh pure-white glare.
+const List<double> paperReadingColorMatrix = [
+  0.87,
+  0.00,
+  0.00,
+  0,
+  22,
+  0.00,
+  0.85,
+  0.00,
+  0,
+  22,
+  0.00,
+  0.00,
+  0.82,
+  0,
+  22,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Gentle warm paper tint applied to fixed-layout PDF pages in the sepia theme.
 const List<double> sepiaColorMatrix = [
-  0.80, 0.15, 0.05, 0, 10,
-  0.08, 0.85, 0.05, 0, 6,
-  0.04, 0.10, 0.78, 0, 0,
-  0, 0, 0, 1, 0,
+  0.80,
+  0.15,
+  0.05,
+  0,
+  10,
+  0.08,
+  0.85,
+  0.05,
+  0,
+  6,
+  0.04,
+  0.10,
+  0.78,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
 ];
 
 /// Builds a 4x5 RGBA color matrix that adjusts page contrast around mid-gray
@@ -616,9 +745,25 @@ List<double> pdfBrightnessContrastMatrix({
   final b = brightness.clamp(-0.35, 0.35).toDouble();
   final offset = 128.0 * (1.0 - c) + b * 255.0;
   return [
-    c, 0, 0, 0, offset,
-    0, c, 0, 0, offset,
-    0, 0, c, 0, offset,
-    0, 0, 0, 1, 0,
+    c,
+    0,
+    0,
+    0,
+    offset,
+    0,
+    c,
+    0,
+    0,
+    offset,
+    0,
+    0,
+    c,
+    0,
+    offset,
+    0,
+    0,
+    0,
+    1,
+    0,
   ];
 }

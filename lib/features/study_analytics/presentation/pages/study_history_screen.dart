@@ -96,7 +96,17 @@ class _StudyHistoryScreenState extends ConsumerState<StudyHistoryScreen> {
             ),
             FilledButton(
               onPressed: () {
-                final parsed = int.tryParse(controller.text.trim()) ?? 30;
+                final normalized = controller.text
+                    .trim()
+                    .replaceAllMapped(
+                      RegExp(r'[\u06F0-\u06F9]'),
+                      (m) => '${m.group(0)!.codeUnitAt(0) - 0x06F0}',
+                    )
+                    .replaceAllMapped(
+                      RegExp(r'[\u0660-\u0669]'),
+                      (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}',
+                    );
+                final parsed = int.tryParse(normalized) ?? 30;
                 Navigator.pop(
                   dialogContext,
                   StudyGoal(

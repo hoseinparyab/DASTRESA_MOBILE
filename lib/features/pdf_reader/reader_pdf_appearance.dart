@@ -25,6 +25,7 @@ ReaderThemeId effectivePdfTheme(AppSettings settings) {
   if (settings.themeId == ReaderThemeId.sepia) return ReaderThemeId.sepia;
   if (settings.themeId == ReaderThemeId.cool) return ReaderThemeId.cool;
   if (settings.themeId == ReaderThemeId.warmGray) return ReaderThemeId.warmGray;
+  if (settings.paperMode) return ReaderThemeId.paper;
   return ReaderThemeId.light;
 }
 
@@ -61,6 +62,9 @@ List<List<double>> pdfPageColorMatrices(AppSettings settings) {
       case ReaderThemeId.amberDark:
       case ReaderThemeId.pureHigh:
       case ReaderThemeId.highContrast:
+        if (settings.paperMode) {
+          matrices.add(paperReadingColorMatrix);
+        }
         break;
     }
   }
@@ -91,5 +95,4 @@ bool shouldApplyFitWidthZoom({
   required bool paperMode,
   required bool paperFreeZoom,
   double? zoomFactorOverride,
-}) =>
-    zoomFactorOverride != null || !paperMode || paperFreeZoom;
+}) => zoomFactorOverride != null || !paperMode || paperFreeZoom;
