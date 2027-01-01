@@ -63,6 +63,22 @@ void main() {
       );
       expect(effectivePdfTheme(settings), ReaderThemeId.highContrast);
       expect(pdfPageColorMatrices(settings), [highContrastColorMatrix]);
+
+      // Verify Rec. 709 centered contrast darkens faint gray ink instead of
+      // blowing it out to white while snapping dirty scanned paper to white.
+      Color applyMatrix(List<double> m, int r, int g, int b) => Color.fromARGB(
+        255,
+        (r * m[0] + g * m[1] + b * m[2] + m[4]).round().clamp(0, 255),
+        (r * m[5] + g * m[6] + b * m[7] + m[9]).round().clamp(0, 255),
+        (r * m[10] + g * m[11] + b * m[12] + m[14]).round().clamp(0, 255),
+      );
+      final darkGray = applyMatrix(highContrastColorMatrix, 80, 80, 80);
+      final lightBg = applyMatrix(highContrastColorMatrix, 210, 210, 210);
+      final black = applyMatrix(highContrastColorMatrix, 0, 0, 0);
+      final white = applyMatrix(highContrastColorMatrix, 255, 255, 255);
+      expect(darkGray.r * 255, lessThan(40));
+      expect(lightBg.r * 255, closeTo(255, 1));
+      expect(wcagContrastRatio(black, white), closeTo(21.0, 0.1));
     });
 
     test('legacy invert and contrast stay chained', () {

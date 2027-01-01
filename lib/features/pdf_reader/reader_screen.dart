@@ -2816,33 +2816,73 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         }
         return;
       case _ReaderMenuAction.invert:
-        final docId = _documentId ?? sha256Hex(widget.path);
-        final bookRepo = ref.read(bookProfileRepositoryProvider);
-        final bookProfile = bookRepo.loadSync(docId);
-        if (bookProfile?.invertPdf != null) {
-          await bookRepo.save(
-            bookProfile!.copyWith(
-              invertPdf: !bookProfile.invertPdf!,
-              updatedAtUtc: DateTime.now().toUtc(),
-            ),
-          );
+        final effectiveInvert = _effectiveReaderSettings();
+        final nextInvert = !effectiveInvert.invertPdf;
+        if (nextInvert && effectiveInvert.preserveOriginalImagesInPdf) {
+          await controller.setPreserveOriginalImagesInPdf(false);
+        }
+        if (_activeBookProfile != null) {
+          await _saveBookOverride((p) => p.copyWith(invertPdf: nextInvert));
         } else {
-          await controller.toggleInvertPdf();
+          await controller.patch(
+            (s) => s.copyWith(
+              invertPdf: nextInvert,
+              preserveOriginalImagesInPdf: nextInvert
+                  ? false
+                  : s.preserveOriginalImagesInPdf,
+              profileId: 'custom',
+            ),
+            recordUndo: true,
+          );
         }
         return;
       case _ReaderMenuAction.contrast:
-        final docId = _documentId ?? sha256Hex(widget.path);
-        final bookRepo = ref.read(bookProfileRepositoryProvider);
-        final bookProfile = bookRepo.loadSync(docId);
-        if (bookProfile?.highContrastPdf != null) {
-          await bookRepo.save(
-            bookProfile!.copyWith(
-              highContrastPdf: !bookProfile.highContrastPdf!,
-              updatedAtUtc: DateTime.now().toUtc(),
+        final effectiveContrast = _effectiveReaderSettings();
+        final fa = effectiveContrast.language == AppLanguage.fa;
+        final nextContrast = !effectiveContrast.highContrastPdf;
+        final wasBlockingImages =
+            nextContrast && effectiveContrast.preserveOriginalImagesInPdf;
+        if (wasBlockingImages) {
+          await controller.setPreserveOriginalImagesInPdf(false);
+        }
+        final nextTheme = nextContrast
+            ? ReaderThemeId.pureHigh
+            : (effectiveContrast.themeId == ReaderThemeId.pureHigh ||
+                      effectiveContrast.themeId == ReaderThemeId.highContrast
+                  ? ReaderThemeId.paper
+                  : effectiveContrast.themeId);
+        if (_activeBookProfile != null) {
+          await _saveBookOverride(
+            (p) => p.copyWith(
+              highContrastPdf: nextContrast,
+              invertPdf: nextContrast,
+              themeId: nextTheme,
             ),
           );
         } else {
-          await controller.toggleHighContrastPdf();
+          await controller.patch(
+            (s) => s.copyWith(
+              highContrastPdf: nextContrast,
+              invertPdf: nextContrast,
+              themeId: nextTheme,
+              preserveOriginalImagesInPdf: nextContrast
+                  ? false
+                  : s.preserveOriginalImagesInPdf,
+              profileId: 'custom',
+            ),
+            recordUndo: true,
+          );
+        }
+        if (mounted) {
+          _showMessage(
+            nextContrast
+                ? (wasBlockingImages
+                      ? (fa
+                            ? 'کنتراست بالا فعال شد (فیلتر رنگ تصاویر هم روشن شد).'
+                            : 'High contrast on (image color filter enabled).')
+                      : (fa ? 'کنتراست بالا فعال شد.' : 'High contrast on.'))
+                : (fa ? 'کنتراست بالا خاموش شد.' : 'High contrast off.'),
+          );
         }
         return;
       case _ReaderMenuAction.fitWidth:

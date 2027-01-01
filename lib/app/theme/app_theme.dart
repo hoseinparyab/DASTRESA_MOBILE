@@ -658,23 +658,26 @@ const List<double> invertColorMatrix = [
   0,
 ];
 
-/// Grayscale + contrast boost used by the low-vision profile.
+/// Grayscale + contrast boost used by high-contrast PDF & magnifier modes.
+/// Uses Rec. 709 luminance weights centered around mid-gray (128) with 2.2x
+/// contrast so faint/gray text becomes darker and sharper while light scanned
+/// backgrounds snap cleanly to white without erasing mid-tone content.
 const List<double> highContrastColorMatrix = [
-  1.5,
-  1.5,
-  1.5,
+  0.4677,
+  1.5734,
+  0.1588,
   0,
-  -190,
-  1.5,
-  1.5,
-  1.5,
+  -153.6,
+  0.4677,
+  1.5734,
+  0.1588,
   0,
-  -190,
-  1.5,
-  1.5,
-  1.5,
+  -153.6,
+  0.4677,
+  1.5734,
+  0.1588,
   0,
-  -190,
+  -153.6,
   0,
   0,
   0,
