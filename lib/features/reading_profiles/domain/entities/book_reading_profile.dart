@@ -57,6 +57,126 @@ class BookReadingProfile {
       paperMode != null ||
       pdfZoomFactor != null;
 
+  /// Builds a sparse profile containing ONLY fields customized beyond
+  /// [baseline] (the user's normal global settings and neutral `1.0` zoom).
+  ///
+  /// When nothing differs from [baseline], returns a profile with
+  /// [hasOverrides] == `false` so redundant per-book profiles are never saved.
+  factory BookReadingProfile.fromDiff({
+    required String documentId,
+    required AppSettings baseline,
+    required AppSettings effective,
+    required double pdfZoomFactor,
+    double baselineZoomFactor = 1.0,
+    required DateTime updatedAtUtc,
+  }) {
+    bool differsDouble(double a, double b, [double eps = 0.01]) =>
+        (a - b).abs() > eps;
+
+    return BookReadingProfile(
+      documentId: documentId,
+      fontScale: differsDouble(effective.fontScale, baseline.fontScale)
+          ? effective.fontScale
+          : null,
+      lineHeight: differsDouble(effective.lineHeight, baseline.lineHeight)
+          ? effective.lineHeight
+          : null,
+      paragraphSpacing:
+          differsDouble(
+            effective.paragraphSpacing,
+            baseline.paragraphSpacing,
+            0.5,
+          )
+          ? effective.paragraphSpacing
+          : null,
+      readerMargin:
+          differsDouble(effective.readerMargin, baseline.readerMargin, 0.5)
+          ? effective.readerMargin
+          : null,
+      readerWidthFactor:
+          differsDouble(effective.readerWidthFactor, baseline.readerWidthFactor)
+          ? effective.readerWidthFactor
+          : null,
+      readerFontFamily: effective.readerFontFamily != baseline.readerFontFamily
+          ? effective.readerFontFamily
+          : null,
+      themeId: effective.themeId != baseline.themeId ? effective.themeId : null,
+      invertPdf: effective.invertPdf != baseline.invertPdf
+          ? effective.invertPdf
+          : null,
+      highContrastPdf: effective.highContrastPdf != baseline.highContrastPdf
+          ? effective.highContrastPdf
+          : null,
+      pdfBrightness:
+          differsDouble(effective.pdfBrightness, baseline.pdfBrightness)
+          ? effective.pdfBrightness
+          : null,
+      pdfContrast: differsDouble(effective.pdfContrast, baseline.pdfContrast)
+          ? effective.pdfContrast
+          : null,
+      showReadingRuler: effective.showReadingRuler != baseline.showReadingRuler
+          ? effective.showReadingRuler
+          : null,
+      paperMode: effective.paperMode != baseline.paperMode
+          ? effective.paperMode
+          : null,
+      pdfZoomFactor: differsDouble(pdfZoomFactor, baselineZoomFactor, 0.02)
+          ? pdfZoomFactor
+          : null,
+      updatedAtUtc: updatedAtUtc,
+    );
+  }
+
+  /// Returns `true` only when at least one stored override actually differs
+  /// from the user's normal [baseline] settings (or neutral `1.0` zoom).
+  bool hasMeaningfulDiffFrom(
+    AppSettings baseline, {
+    double baselineZoomFactor = 1.0,
+  }) {
+    if (!hasOverrides) return false;
+    final effective = applyTo(baseline);
+    final zoom = pdfZoomFactor ?? baselineZoomFactor;
+    return BookReadingProfile.fromDiff(
+      documentId: documentId,
+      baseline: baseline,
+      effective: effective,
+      pdfZoomFactor: zoom,
+      baselineZoomFactor: baselineZoomFactor,
+      updatedAtUtc: updatedAtUtc,
+    ).hasOverrides;
+  }
+
+  /// Count of distinct settings customized beyond [baseline].
+  int overrideCountFrom(
+    AppSettings baseline, {
+    double baselineZoomFactor = 1.0,
+  }) {
+    final diff = BookReadingProfile.fromDiff(
+      documentId: documentId,
+      baseline: baseline,
+      effective: applyTo(baseline),
+      pdfZoomFactor: pdfZoomFactor ?? baselineZoomFactor,
+      baselineZoomFactor: baselineZoomFactor,
+      updatedAtUtc: updatedAtUtc,
+    );
+    var count = 0;
+    if (diff.fontScale != null) count++;
+    if (diff.lineHeight != null) count++;
+    if (diff.paragraphSpacing != null) count++;
+    if (diff.readerMargin != null) count++;
+    if (diff.readerWidthFactor != null) count++;
+    if (diff.readerFontFamily != null) count++;
+    if (diff.themeId != null) count++;
+    if (diff.invertPdf != null) count++;
+    if (diff.highContrastPdf != null) count++;
+    if (diff.pdfBrightness != null) count++;
+    if (diff.pdfContrast != null) count++;
+    if (diff.showReadingRuler != null) count++;
+    if (diff.paperMode != null) count++;
+    if (diff.pdfZoomFactor != null) count++;
+    return count;
+  }
+
   /// Merges only explicit non-null book overrides onto [global], clamped safely.
   AppSettings applyTo(AppSettings global) {
     if (!hasOverrides) return global;

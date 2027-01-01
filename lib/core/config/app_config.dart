@@ -14,7 +14,13 @@
 class AppConfig {
   AppConfig._();
 
-  static const String appVersion = '0.1.0';
+  static const String appVersion = '0.1.0-beta.1';
+
+  /// Marks this build as a public Beta release with tester welcome notice and
+  /// explicit, privacy-safe feedback actions.
+  static const bool isBeta = true;
+  static const String feedbackFormUrl =
+      'https://docs.google.com/forms/d/e/1FAIpQLSelrTkuuh22WG5jeoj_HKeTw0jzas1qvhu7xMiiG5Q-kVohtw/viewform';
 
   /// Disables TTS playback and setup in beta while keeping code ready for the
   /// official release.

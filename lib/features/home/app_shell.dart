@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/localization/app_strings.dart';
 import '../../app/providers.dart';
+import '../../core/config/app_config.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../../core/widgets/dastresa_logo.dart';
 import '../about/about_screen.dart';
 import '../accessibility/accessibility_preset_ui.dart';
+import '../beta/beta_feedback_sheet.dart';
 import '../magnifier/magnifier_screen.dart';
 import '../onboarding/app_tour_screen.dart';
 import '../settings/settings_screen.dart';
@@ -57,6 +59,20 @@ class _AppShellState extends ConsumerState<AppShell>
   Future<void> _initDeviceLibrary() async {
     if (!mounted) return;
     final initialSettings = ref.read(settingsControllerProvider);
+    if (AppConfig.isBeta &&
+        initialSettings.onboardingComplete &&
+        !initialSettings.betaWelcomeDismissed) {
+      final fa = initialSettings.language == AppLanguage.fa;
+      final openFeedback = await showBetaWelcomeDialog(context, fa: fa);
+      if (!mounted) return;
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .patch((s) => s.copyWith(betaWelcomeDismissed: true));
+      if (openFeedback && mounted) {
+        await showBetaFeedbackSheet(context, fa: fa);
+      }
+      if (!mounted) return;
+    }
     if (initialSettings.onboardingComplete &&
         !initialSettings.appTourCompleted) {
       await Navigator.of(context).push(
@@ -236,6 +252,15 @@ class _AppShellState extends ConsumerState<AppShell>
                   ],
                 ),
               ),
+              if (AppConfig.isBeta) ...[
+                const SizedBox(height: 6),
+                BetaBadge(
+                  fa:
+                      ref.read(settingsControllerProvider).language ==
+                      AppLanguage.fa,
+                  compact: true,
+                ),
+              ],
               const SizedBox(height: 22),
               for (var i = 0; i < items.length; i++) ...[
                 _SidebarDestinationTile(
@@ -282,7 +307,23 @@ class _AppShellState extends ConsumerState<AppShell>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(strings.appName, style: theme.textTheme.titleLarge),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            strings.appName,
+                            style: theme.textTheme.titleLarge,
+                          ),
+                        ),
+                        if (AppConfig.isBeta) ...[
+                          const SizedBox(width: 8),
+                          BetaBadge(
+                            fa: settings.language == AppLanguage.fa,
+                            compact: true,
+                          ),
+                        ],
+                      ],
+                    ),
                     const SizedBox(height: 2),
                     Text(strings.tagline, style: theme.textTheme.bodySmall),
                   ],
@@ -351,6 +392,29 @@ class _AppShellState extends ConsumerState<AppShell>
             },
           ),
         ),
+        if (AppConfig.isBeta)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListTile(
+              dense: true,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              leading: const Icon(Icons.feedback_outlined),
+              title: Text(
+                settings.language == AppLanguage.fa
+                    ? 'ارسال بازخورد بتا'
+                    : 'Send beta feedback',
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                showBetaFeedbackSheet(
+                  context,
+                  fa: settings.language == AppLanguage.fa,
+                );
+              },
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: ListTile(

@@ -9,6 +9,7 @@ import '../../core/models/app_settings.dart';
 import '../../core/utils/persian_text.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../../core/widgets/dastresa_logo.dart';
+import '../beta/beta_feedback_sheet.dart';
 import '../onboarding/app_tour_screen.dart';
 
 /// About Dastresa page explaining app permissions, accessibility features,
@@ -85,21 +86,30 @@ class AboutScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '${strings['settings_version']}: $versionLabel',
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: colors.onPrimaryContainer,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${strings['settings_version']}: $versionLabel',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: colors.onPrimaryContainer,
+                            ),
+                          ),
                         ),
-                      ),
+                        if (AppConfig.isBeta) BetaBadge(fa: fa),
+                      ],
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -124,6 +134,58 @@ class AboutScreen extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (AppConfig.isBeta) ...[
+                const SizedBox(height: 16),
+                _AboutCard(
+                  highlighted: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.favorite_outline_rounded,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              fa
+                                  ? 'تشکر از آزمایش‌کنندگان نسخهٔ بتا'
+                                  : 'Thank You, Beta Testers',
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          BetaBadge(fa: fa, compact: true),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        fa
+                            ? 'از اینکه با آزمایش این نسخهٔ بتا، گزارش خطاها و ثبت پیشنهادها در بهترشدن دسترسا کنار تیم ناجینو هستید، صمیمانه سپاسگزاریم.'
+                            : 'Thank you warmly for testing this Beta build and helping the Najino team make Dastresa calmer, faster, and more accessible.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          height: 1.65,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        key: const ValueKey('about_send_beta_feedback'),
+                        onPressed: () => showBetaFeedbackSheet(context, fa: fa),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 50),
+                        ),
+                        icon: const Icon(Icons.feedback_outlined),
+                        label: Text(
+                          fa ? 'ارسال بازخورد نسخهٔ بتا' : 'Send Beta Feedback',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               _AboutCard(
                 child: Column(

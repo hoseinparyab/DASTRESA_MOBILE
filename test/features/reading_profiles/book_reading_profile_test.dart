@@ -78,4 +78,101 @@ void main() {
     expect(repo.loadSync('doc_a'), isNull);
     expect(repo.loadSync('doc_b')?.themeId, ReaderThemeId.dark);
   });
+
+  test(
+    'fromDiff only stores overrides customized beyond normal defaults',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = BookReadingProfileRepository(prefs);
+      addTearDown(repo.dispose);
+
+      const baseline = AppSettings(
+        fontScale: 1.0,
+        themeId: ReaderThemeId.paper,
+        paperMode: false,
+        showReadingRuler: false,
+      );
+
+      // No customization beyond baseline -> empty profile, never persisted.
+      final unchanged = BookReadingProfile.fromDiff(
+        documentId: 'doc_normal',
+        baseline: baseline,
+        effective: baseline,
+        pdfZoomFactor: 1.0,
+        updatedAtUtc: DateTime.utc(2027, 1, 1),
+      );
+      expect(unchanged.hasOverrides, isFalse);
+      expect(unchanged.hasMeaningfulDiffFrom(baseline), isFalse);
+      await repo.save(unchanged);
+      expect(repo.loadSync('doc_normal'), isNull);
+
+      // Customizing only fontScale & zoom stores ONLY those two fields.
+      final custom = BookReadingProfile.fromDiff(
+        documentId: 'doc_custom',
+        baseline: baseline,
+        effective: baseline.copyWith(fontScale: 1.5, showReadingRuler: true),
+        pdfZoomFactor: 1.25,
+        updatedAtUtc: DateTime.utc(2027, 1, 1),
+      );
+      expect(custom.hasOverrides, isTrue);
+      expect(custom.hasMeaningfulDiffFrom(baseline), isTrue);
+      expect(custom.overrideCountFrom(baseline), 3);
+      expect(custom.fontScale, closeTo(1.5, 1e-6));
+      expect(custom.showReadingRuler, isTrue);
+      expect(custom.pdfZoomFactor, closeTo(1.25, 1e-6));
+      expect(custom.themeId, isNull);
+      expect(custom.paperMode, isNull);
+      await repo.save(custom);
+      expect(repo.loadSync('doc_custom')?.themeId, isNull);
+      expect(repo.loadSync('doc_custom')?.fontScale, closeTo(1.5, 1e-6));
+    },
+  );
+
+  test('fromDiff only stores overrides customized beyond normal defaults', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final repo = BookReadingProfileRepository(prefs);
+    addTearDown(repo.dispose);
+
+    const baseline = AppSettings(
+      fontScale: 1.0,
+      themeId: ReaderThemeId.paper,
+      paperMode: false,
+      showReadingRuler: false,
+    );
+
+    // No customization beyond baseline -> empty profile, never persisted.
+    final unchanged = BookReadingProfile.fromDiff(
+      documentId: 'doc_normal',
+      baseline: baseline,
+      effective: baseline,
+      pdfZoomFactor: 1.0,
+      updatedAtUtc: DateTime.utc(2027, 1, 1),
+    );
+    expect(unchanged.hasOverrides, isFalse);
+    expect(unchanged.hasMeaningfulDiffFrom(baseline), isFalse);
+    await repo.save(unchanged);
+    expect(repo.loadSync('doc_normal'), isNull);
+
+    // Customizing only fontScale & zoom stores ONLY those two fields.
+    final custom = BookReadingProfile.fromDiff(
+      documentId: 'doc_custom',
+      baseline: baseline,
+      effective: baseline.copyWith(fontScale: 1.5, showReadingRuler: true),
+      pdfZoomFactor: 1.25,
+      updatedAtUtc: DateTime.utc(2027, 1, 1),
+    );
+    expect(custom.hasOverrides, isTrue);
+    expect(custom.hasMeaningfulDiffFrom(baseline), isTrue);
+    expect(custom.overrideCountFrom(baseline), 3);
+    expect(custom.fontScale, closeTo(1.5, 1e-6));
+    expect(custom.showReadingRuler, isTrue);
+    expect(custom.pdfZoomFactor, closeTo(1.25, 1e-6));
+    expect(custom.themeId, isNull);
+    expect(custom.paperMode, isNull);
+    await repo.save(custom);
+    expect(repo.loadSync('doc_custom')?.themeId, isNull);
+    expect(repo.loadSync('doc_custom')?.fontScale, closeTo(1.5, 1e-6));
+  });
 }
