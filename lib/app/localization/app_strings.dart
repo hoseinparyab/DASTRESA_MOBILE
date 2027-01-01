@@ -233,6 +233,7 @@ const Map<String, String> _faStrings = {
   'settings_test_tts': 'آزمایش صدا',
   'settings_tts_ok': 'صدا با موفقیت ساخته شد.',
   'settings_tts_fail': 'ساخت صدا انجام نشد.',
+  'tts_beta_disabled': 'در نسخه بتا غیرفعال است و در نسخه رسمی اضافه خواهد شد.',
   'settings_tts_missing': 'نشانی، نام کاربری و رمز عبور را کامل کنید.',
   'settings_show_password': 'نمایش رمز',
   'settings_hide_password': 'پنهان کردن رمز',
@@ -638,6 +639,8 @@ const Map<String, String> _enStrings = {
   'settings_test_tts': 'Test voice',
   'settings_tts_ok': 'Audio was generated successfully.',
   'settings_tts_fail': 'Audio generation failed.',
+  'tts_beta_disabled':
+      'Disabled in beta and will be added in the official release.',
   'settings_tts_missing': 'Fill in the URL, username, and password.',
   'settings_show_password': 'Show password',
   'settings_hide_password': 'Hide password',

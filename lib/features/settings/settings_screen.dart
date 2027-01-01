@@ -12,156 +12,16 @@ import '../../core/models/app_settings.dart';
 import '../../core/network/url_validator.dart';
 import '../../core/platform/launcher_service.dart';
 import '../../core/platform/screen_security_service.dart';
-import '../../core/settings/secure_config_store.dart';
 import '../../core/widgets/adaptive_content.dart';
 import '../about/about_screen.dart';
 import '../accessibility/accessibility_preset_ui.dart';
 import '../accessibility/preset_selector_sheet.dart';
-import 'pin_field.dart';
 
-/// Verifies the optional caregiver PIN before opening or switching to Settings.
-Future<bool> unlockSettingsGate(BuildContext context, WidgetRef ref) async {
-  final store = ref.read(secureConfigStoreProvider);
-  final hasPin = await store.hasSettingsPin();
-  if (!context.mounted) return false;
-  if (!hasPin) return true;
-
-  final unlocked = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => _PinGateDialog(store: store),
-  );
-  return unlocked == true;
-}
-
-/// Opens Settings behind the optional caregiver PIN.
+/// Opens Settings directly without a PIN lock.
 Future<void> openSettingsScreen(BuildContext context, WidgetRef ref) async {
-  final unlocked = await unlockSettingsGate(context, ref);
-  if (!unlocked || !context.mounted) return;
-
+  if (!context.mounted) return;
   await Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
-}
-
-class _PinGateDialog extends StatefulWidget {
-  const _PinGateDialog({required this.store});
-
-  final SecureConfigStore store;
-
-  @override
-  State<_PinGateDialog> createState() => _PinGateDialogState();
-}
-
-class _PinGateDialogState extends State<_PinGateDialog> {
-  final TextEditingController _controller = TextEditingController();
-  String? _error;
-  bool _checking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    ScreenSecurityService.acquire();
-  }
-
-  @override
-  void dispose() {
-    ScreenSecurityService.release();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  Future<void> _verify() async {
-    if (_checking) return;
-    final remaining = await widget.store.getPinLockoutRemainingSeconds();
-    if (!mounted) return;
-    if (remaining > 0) {
-      final fa = Localizations.localeOf(context).languageCode != 'en';
-      setState(() {
-        _error = fa
-            ? 'تعداد تلاش بیش از حد است. $remaining ثانیه صبر کنید.'
-            : 'Too many attempts. Wait $remaining seconds.';
-      });
-      return;
-    }
-
-    final pin = _controller.text.trim();
-    if (pin.length != 4) return;
-    setState(() => _checking = true);
-    final valid = await widget.store.verifySettingsPin(pin);
-    if (!mounted) return;
-    setState(() => _checking = false);
-    if (valid) {
-      await widget.store.resetPinLockout();
-      if (mounted) Navigator.pop(context, true);
-    } else {
-      final lockSeconds = await widget.store.recordFailedPinAttempt();
-      if (!mounted) return;
-      if (lockSeconds > 0) {
-        final fa = Localizations.localeOf(context).languageCode != 'en';
-        setState(() {
-          _error = fa
-              ? 'تعداد تلاش بیش از حد است. $lockSeconds ثانیه صبر کنید.'
-              : 'Too many attempts. Wait $lockSeconds seconds.';
-        });
-      } else {
-        setState(() => _error = context.strings['settings_pin_wrong']);
-      }
-      _controller.clear();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = context.strings;
-    return AlertDialog(
-      title: Text(strings['lock_title']),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(strings['lock_body']),
-            const SizedBox(height: 18),
-            PinField(
-              label: strings['settings_enter_pin'],
-              controller: _controller,
-              autofocus: true,
-              onSubmitted: (_) => _verify(),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                _error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(strings['cancel']),
-        ),
-        FilledButton(
-          onPressed: _checking ? null : _verify,
-          child: _checking
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2.4),
-                )
-              : Text(strings['lock_unlock']),
-        ),
-      ],
-    );
-  }
 }
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -189,7 +49,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _testingTts = false;
   bool _savingSummary = false;
   bool _savingGemini = false;
-  bool _hasPin = false;
   bool _launcherEnabled = false;
   int _cacheBytes = 0;
 
@@ -206,19 +65,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final results = await Future.wait<Object>([
       store.load(),
       store.loadUserGeminiApiKey(),
-      store.hasSettingsPin(),
       AndroidLauncherService.isEnabled(),
       cache.totalBytes(),
     ]);
     if (!mounted) return;
     final secrets = results[0] as AppSecrets;
     final userGeminiKey = results[1] as String;
-    final hasPin = results[2] as bool;
-    final launcherEnabled = results[3] as bool;
-    final cacheBytes = results[4] as int;
+    final launcherEnabled = results[2] as bool;
+    final cacheBytes = results[3] as int;
     setState(() {
       _secrets = secrets;
-      _hasPin = hasPin;
       _launcherEnabled = launcherEnabled;
       _cacheBytes = cacheBytes;
       _baseUrlController.text = secrets.ttsCredentials.baseUrl;
@@ -385,56 +241,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _savingGemini = false);
     }
-  }
-
-  Future<String?> _askNewPin() async {
-    final strings = context.strings;
-    return showDialog<String>(
-      context: context,
-      builder: (_) => _NewPinDialog(strings: strings),
-    );
-  }
-
-  Future<void> _setPin() async {
-    final pin = await _askNewPin();
-    if (pin == null) return;
-    await ref.read(secureConfigStoreProvider).setSettingsPin(pin);
-    if (!mounted) return;
-    setState(() => _hasPin = true);
-    _showMessage(context.strings['onboarding_pin_saved']);
-  }
-
-  Future<void> _removePin() async {
-    final strings = context.strings;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        final scheme = Theme.of(context).colorScheme;
-        return AlertDialog(
-          title: Text(strings['settings_remove_pin']),
-          content: Text(strings['settings_pin_desc']),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(strings['cancel']),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              style: FilledButton.styleFrom(
-                backgroundColor: scheme.error,
-                foregroundColor: scheme.onError,
-              ),
-              child: Text(strings['settings_remove_pin']),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true) return;
-    await ref.read(secureConfigStoreProvider).setSettingsPin('');
-    if (!mounted) return;
-    setState(() => _hasPin = false);
-    _showMessage(strings['saved']);
   }
 
   Future<void> _clearCache() async {
@@ -729,116 +535,156 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onSelectionChanged: (sel) =>
                 controller.setStudyBreakMinutes(sel.first),
           ),
-          const SizedBox(height: 8),
-          _SwitchTile(
-            title: strings['settings_auto_advance'],
-            value: settings.autoAdvancePages,
-            onChanged: (value) =>
-                controller.patch((s) => s.copyWith(autoAdvancePages: value)),
-          ),
-          _SwitchTile(
-            title: strings['settings_tts_preload'],
-            value: settings.ttsPreload,
-            onChanged: (value) =>
-                controller.patch((s) => s.copyWith(ttsPreload: value)),
-          ),
+          if (AppConfig.ttsEnabledInBeta) ...[
+            const SizedBox(height: 8),
+            _SwitchTile(
+              title: strings['settings_auto_advance'],
+              value: settings.autoAdvancePages,
+              onChanged: (value) =>
+                  controller.patch((s) => s.copyWith(autoAdvancePages: value)),
+            ),
+            _SwitchTile(
+              title: strings['settings_tts_preload'],
+              value: settings.ttsPreload,
+              onChanged: (value) =>
+                  controller.patch((s) => s.copyWith(ttsPreload: value)),
+            ),
+          ],
         ],
       ),
       (_) => _Section(
         title: strings['settings_tts'],
         icon: Icons.record_voice_over_rounded,
-        children: [
-          Text(strings['settings_tts_desc'], style: theme.textTheme.bodySmall),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _baseUrlController,
-            keyboardType: TextInputType.url,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_base_url'],
-              hintText: 'https://tts.example.com',
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _usernameController,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_username'],
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _passwordController,
-            obscureText: !_showPassword,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: strings['settings_password'],
-              suffixIcon: IconButton(
-                onPressed: () => setState(() => _showPassword = !_showPassword),
-                tooltip: _showPassword
-                    ? strings['settings_hide_password']
-                    : strings['settings_show_password'],
-                icon: Icon(
-                  _showPassword
-                      ? Icons.visibility_off_rounded
-                      : Icons.visibility_rounded,
+        children: !AppConfig.ttsEnabledInBeta
+            ? [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.55,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: theme.dividerColor),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.voice_over_off_outlined,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          strings['tts_beta_disabled'],
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            height: 1.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final saveButton = OutlinedButton(
-                onPressed: _savingTts || _testingTts ? null : _saveTts,
-                child: _savingTts
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.4),
-                      )
-                    : Text(strings['save']),
-              );
-              final testButton = ElevatedButton(
-                onPressed: _savingTts || _testingTts ? null : _testTts,
-                child: _testingTts
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2.4),
-                      )
-                    : Text(strings['settings_test_tts']),
-              );
-              if (constraints.maxWidth < 420) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    saveButton,
-                    const SizedBox(height: 12),
-                    testButton,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: saveButton),
-                  const SizedBox(width: 12),
-                  Expanded(child: testButton),
-                ],
-              );
-            },
-          ),
-        ],
+              ]
+            : [
+                Text(
+                  strings['settings_tts_desc'],
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _baseUrlController,
+                  keyboardType: TextInputType.url,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_base_url'],
+                    hintText: 'https://tts.example.com',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _usernameController,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_username'],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _passwordController,
+                  obscureText: !_showPassword,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  enableIMEPersonalizedLearning: false,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: strings['settings_password'],
+                    suffixIcon: IconButton(
+                      onPressed: () =>
+                          setState(() => _showPassword = !_showPassword),
+                      tooltip: _showPassword
+                          ? strings['settings_hide_password']
+                          : strings['settings_show_password'],
+                      icon: Icon(
+                        _showPassword
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final saveButton = OutlinedButton(
+                      onPressed: _savingTts || _testingTts ? null : _saveTts,
+                      child: _savingTts
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                              ),
+                            )
+                          : Text(strings['save']),
+                    );
+                    final testButton = ElevatedButton(
+                      onPressed: _savingTts || _testingTts ? null : _testTts,
+                      child: _testingTts
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                              ),
+                            )
+                          : Text(strings['settings_test_tts']),
+                    );
+                    if (constraints.maxWidth < 420) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          saveButton,
+                          const SizedBox(height: 12),
+                          testButton,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: saveButton),
+                        const SizedBox(width: 12),
+                        Expanded(child: testButton),
+                      ],
+                    );
+                  },
+                ),
+              ],
       ),
       (_) => _Section(
         title: strings['settings_summary'],
@@ -942,42 +788,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   )
                 : Text(strings['save']),
           ),
-        ],
-      ),
-      (_) => _Section(
-        title: strings['settings_security'],
-        icon: Icons.shield_outlined,
-        children: [
-          _SwitchTile(
-            title: strings['settings_pin'],
-            subtitle: strings['settings_pin_desc'],
-            value: _hasPin,
-            onChanged: (value) {
-              if (value) {
-                _setPin();
-              } else {
-                _removePin();
-              }
-            },
-          ),
-          if (_hasPin)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: _setPin,
-                icon: const Icon(Icons.password_rounded),
-                label: Text(strings['settings_set_pin']),
-              ),
-            ),
-          if (_hasPin)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: _removePin,
-                icon: const Icon(Icons.lock_open_rounded),
-                label: Text(strings['settings_remove_pin']),
-              ),
-            ),
         ],
       ),
       if (AndroidLauncherService.isSupported)
@@ -1125,86 +935,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       case ReaderThemeId.highContrast:
         return strings['settings_theme_highcontrast'];
     }
-  }
-}
-
-class _NewPinDialog extends StatefulWidget {
-  const _NewPinDialog({required this.strings});
-
-  final AppStrings strings;
-
-  @override
-  State<_NewPinDialog> createState() => _NewPinDialogState();
-}
-
-class _NewPinDialogState extends State<_NewPinDialog> {
-  final TextEditingController _pin = TextEditingController();
-  final TextEditingController _confirm = TextEditingController();
-  String? _error;
-
-  @override
-  void dispose() {
-    _pin.dispose();
-    _confirm.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final pin = _pin.text.trim();
-    final confirm = _confirm.text.trim();
-    if (pin.length != 4) {
-      setState(() => _error = widget.strings['settings_pin_len']);
-      return;
-    }
-    if (pin != confirm) {
-      setState(() => _error = widget.strings['settings_pin_mismatch']);
-      return;
-    }
-    Navigator.pop(context, pin);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.strings['settings_set_pin']),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PinField(
-              label: widget.strings['onboarding_pin_title'],
-              controller: _pin,
-              autofocus: true,
-              onChanged: (_) => setState(() => _error = null),
-            ),
-            const SizedBox(height: 12),
-            PinField(
-              label: widget.strings['onboarding_pin_confirm'],
-              controller: _confirm,
-              onChanged: (_) => setState(() => _error = null),
-              onSubmitted: (_) => _submit(),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                _error!,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(widget.strings['cancel']),
-        ),
-        FilledButton(onPressed: _submit, child: Text(widget.strings['save'])),
-      ],
-    );
   }
 }
 

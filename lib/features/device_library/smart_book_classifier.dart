@@ -420,22 +420,39 @@ const Map<BookCategory, List<String>> _categoryKeywords = {
   ],
 };
 
+final List<MapEntry<BookCategory, List<String>>> _normalizedCategoryKeywords = [
+  for (final entry in _categoryKeywords.entries)
+    MapEntry(entry.key, [for (final k in entry.value) k.toLowerCase()]),
+];
+
+const int _kMaxClassifyCache = 1024;
+final Map<String, BookCategory> _classifyCache = <String, BookCategory>{};
+
+final RegExp _classifySeparators = RegExp(r'[-_./\\\[\](){}]');
+final RegExp _classifySpaces = RegExp(r'\s+');
+
 String _normalizeForClassification(String raw) {
-  return ' ${raw.replaceAll('\u064A', '\u06CC').replaceAll('\u0649', '\u06CC').replaceAll('\u0643', '\u06A9').replaceAll('\u200C', ' ').replaceAll(RegExp(r'[-_./\\\[\](){}]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase()} ';
+  return ' ${raw.replaceAll('\u064A', '\u06CC').replaceAll('\u0649', '\u06CC').replaceAll('\u0643', '\u06A9').replaceAll('\u200C', ' ').replaceAll(_classifySeparators, ' ').replaceAll(_classifySpaces, ' ').trim().toLowerCase()} ';
 }
 
 /// Classifies a book/PDF strictly from its title and optional folder name.
+///
+/// Results are memoized in a bounded cache so Library rebuilds and keyboard
+/// animations stay O(1) per book even for hundreds of PDFs.
 BookCategory classifyBook({required String title, String folder = ''}) {
+  final cacheKey = '$title\u0000$folder';
+  final cached = _classifyCache[cacheKey];
+  if (cached != null) return cached;
+
   final normalizedTitle = _normalizeForClassification(title);
   final normalizedFolder = _normalizeForClassification(folder);
 
   var bestCategory = BookCategory.other;
   var bestScore = 0;
 
-  for (final entry in _categoryKeywords.entries) {
+  for (final entry in _normalizedCategoryKeywords) {
     var score = 0;
-    for (final keyword in entry.value) {
-      final normKey = keyword.toLowerCase();
+    for (final normKey in entry.value) {
       if (normalizedTitle.contains(normKey)) {
         score += 3;
       } else if (normalizedFolder.contains(normKey)) {
@@ -448,6 +465,10 @@ BookCategory classifyBook({required String title, String folder = ''}) {
     }
   }
 
+  if (_classifyCache.length >= _kMaxClassifyCache) {
+    _classifyCache.remove(_classifyCache.keys.first);
+  }
+  _classifyCache[cacheKey] = bestCategory;
   return bestCategory;
 }
 

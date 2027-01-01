@@ -32,6 +32,7 @@ class HighlightsTab extends ConsumerStatefulWidget {
 class _HighlightsTabState extends ConsumerState<HighlightsTab> {
   final TextEditingController _searchController = TextEditingController();
   final Set<String> _expandedIds = {};
+  Timer? _searchDebounce;
   late HubFilter _filter = HubFilter(documentId: widget.initialDocumentId);
   List<HubItem> _items = const [];
   bool _loading = true;
@@ -52,9 +53,24 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _annSub?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    if (value.isEmpty) {
+      if (_filter.searchQuery.isNotEmpty) {
+        setState(() => _filter = _filter.copyWith(searchQuery: ''));
+      }
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 160), () {
+      if (!mounted || _filter.searchQuery == value) return;
+      setState(() => _filter = _filter.copyWith(searchQuery: value));
+    });
   }
 
   Future<void> _reload() async {
@@ -169,6 +185,7 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
     };
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: widget.showBackButton
           ? AppBar(
               title: Text(
@@ -224,9 +241,7 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: _searchController,
-                        onChanged: (v) => setState(
-                          () => _filter = _filter.copyWith(searchQuery: v),
-                        ),
+                        onChanged: _onSearchChanged,
                         decoration: InputDecoration(
                           hintText: fa
                               ? 'جست‌وجو در یادداشت و متن هایلایت…'
@@ -573,12 +588,13 @@ class _HighlightsTabState extends ConsumerState<HighlightsTab> {
                                 context,
                                 path: item.documentPath,
                                 initialPage: item.sourcePage,
-                                initialAnchorRects:
-                                    rects.isEmpty ? null : rects,
+                                initialAnchorRects: rects.isEmpty
+                                    ? null
+                                    : rects,
                                 initialAnchorText:
                                     item.originalQuote.trim().isEmpty
-                                        ? null
-                                        : item.originalQuote.trim(),
+                                    ? null
+                                    : item.originalQuote.trim(),
                               );
                             },
                             icon: const Icon(

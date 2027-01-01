@@ -7,11 +7,9 @@ import '../../app/localization/app_strings.dart';
 import '../../app/providers.dart';
 import '../../core/models/accessibility_profile.dart';
 import '../../core/models/app_settings.dart';
-import '../../core/platform/screen_security_service.dart';
 import '../../core/widgets/dastresa_logo.dart';
 import '../../superwall_setup.dart';
 import '../accessibility/accessibility_preset_ui.dart';
-import '../settings/pin_field.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
@@ -22,13 +20,9 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final PageController _pageController = PageController();
-  final TextEditingController _pinController = TextEditingController();
-  final TextEditingController _pinConfirmController = TextEditingController();
 
   int _page = 0;
-  String _pinError = '';
   bool _saving = false;
-  bool _secureLockActive = false;
 
   @override
   void initState() {
@@ -41,30 +35,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   late String _selectedProfile;
   late List<String> _combinedProfiles;
 
-  void _syncLockScreenSecurity(int page) {
-    final shouldSecure = page == 2;
-    if (shouldSecure == _secureLockActive) return;
-    _secureLockActive = shouldSecure;
-    if (shouldSecure) {
-      ScreenSecurityService.acquire();
-    } else {
-      ScreenSecurityService.release();
-    }
-  }
-
   @override
   void dispose() {
-    if (_secureLockActive) {
-      _secureLockActive = false;
-      ScreenSecurityService.release();
-    }
     _pageController.dispose();
-    _pinController.dispose();
-    _pinConfirmController.dispose();
     super.dispose();
   }
 
-  bool get _isLastPage => _page == 2;
+  bool get _isLastPage => _page == 1;
 
   Future<void> _goNext() async {
     if (!_isLastPage) {
@@ -82,30 +59,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _finish() async {
-    final strings = context.strings;
-    final pin = _pinController.text.trim();
-    final confirm = _pinConfirmController.text.trim();
-
-    if (pin.isNotEmpty || confirm.isNotEmpty) {
-      if (pin.length != 4) {
-        setState(() => _pinError = strings['settings_pin_len']);
-        return;
-      }
-      if (pin != confirm) {
-        setState(() => _pinError = strings['settings_pin_mismatch']);
-        return;
-      }
-    }
-
-    setState(() {
-      _saving = true;
-      _pinError = '';
-    });
+    setState(() => _saving = true);
 
     try {
-      if (pin.length == 4) {
-        await ref.read(secureConfigStoreProvider).setSettingsPin(pin);
-      }
       final current = ref.read(settingsControllerProvider);
       final updated = AccessibilityProfile.applyCombinationTo(
         current,
@@ -145,19 +101,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             constraints: const BoxConstraints(maxWidth: 720),
             child: Column(
               children: [
-                _StepHeader(
-                  page: _page,
-                  strings: strings,
-                  onSkipLock: _isLastPage ? _finish : null,
-                ),
+                _StepHeader(page: _page, strings: strings),
                 Expanded(
                   child: PageView(
                     controller: _pageController,
                     physics: const NeverScrollableScrollPhysics(),
-                    onPageChanged: (index) {
-                      _syncLockScreenSecurity(index);
-                      setState(() => _page = index);
-                    },
+                    onPageChanged: (index) => setState(() => _page = index),
                     children: [
                       _WelcomePage(
                         settings: settings,
@@ -203,16 +152,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               );
                         },
                       ),
-                      _LockPage(
-                        pinController: _pinController,
-                        confirmController: _pinConfirmController,
-                        error: _pinError,
-                        onChanged: (_) {
-                          if (_pinError.isNotEmpty) {
-                            setState(() => _pinError = '');
-                          }
-                        },
-                      ),
                     ],
                   ),
                 ),
@@ -247,9 +186,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                       : Icons.arrow_forward_rounded,
                                 ),
                           label: Text(
-                            _isLastPage
-                                ? strings['finish']
-                                : strings['next'],
+                            _isLastPage ? strings['finish'] : strings['next'],
                           ),
                         ),
                       ),
@@ -266,15 +203,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 }
 
 class _StepHeader extends StatelessWidget {
-  const _StepHeader({
-    required this.page,
-    required this.strings,
-    this.onSkipLock,
-  });
+  const _StepHeader({required this.page, required this.strings});
 
   final int page;
   final AppStrings strings;
-  final VoidCallback? onSkipLock;
 
   @override
   Widget build(BuildContext context) {
@@ -291,23 +223,17 @@ class _StepHeader extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const Spacer(),
-              if (onSkipLock != null)
-                TextButton(
-                  onPressed: onSkipLock,
-                  child: Text(strings['onboarding_skip_pin']),
-                )
-              else
-                Text(
-                  '${strings['onboarding_step']} ${page + 1} / 3',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              Text(
+                '${strings['onboarding_step']} ${page + 1} / 2',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
           const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
-              value: (page + 1) / 3,
+              value: (page + 1) / 2,
               minHeight: 8,
               semanticsLabel: '${strings['onboarding_step']} ${page + 1}',
             ),
@@ -366,8 +292,10 @@ class _WelcomePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        Text(strings['onboarding_language_body'],
-            style: theme.textTheme.bodyMedium),
+        Text(
+          strings['onboarding_language_body'],
+          style: theme.textTheme.bodyMedium,
+        ),
         const SizedBox(height: 20),
         SegmentedButton<AppLanguage>(
           segments: const [
@@ -388,8 +316,11 @@ class _WelcomePage extends StatelessWidget {
         const SizedBox(height: 28),
         Row(
           children: [
-            Icon(Icons.lock_outline_rounded,
-                size: 22, color: theme.colorScheme.primary),
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 22,
+              color: theme.colorScheme.primary,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -465,15 +396,21 @@ class _ProfilePage extends StatelessWidget {
                     vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: (selected == profile.id || combined.contains(profile.id))
+                    color:
+                        (selected == profile.id ||
+                            combined.contains(profile.id))
                         ? theme.colorScheme.primary.withValues(alpha: 0.12)
                         : theme.cardColor,
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(
-                      color: (selected == profile.id || combined.contains(profile.id))
+                      color:
+                          (selected == profile.id ||
+                              combined.contains(profile.id))
                           ? theme.colorScheme.primary
                           : theme.colorScheme.outlineVariant,
-                      width: (selected == profile.id || combined.contains(profile.id))
+                      width:
+                          (selected == profile.id ||
+                              combined.contains(profile.id))
                           ? 2.0
                           : 1.0,
                     ),
@@ -484,7 +421,8 @@ class _ProfilePage extends StatelessWidget {
                         width: 44,
                         height: 44,
                         decoration: BoxDecoration(
-                          color: (selected == profile.id ||
+                          color:
+                              (selected == profile.id ||
                                   combined.contains(profile.id))
                               ? theme.colorScheme.primary
                               : theme.colorScheme.surfaceContainerHighest,
@@ -493,7 +431,8 @@ class _ProfilePage extends StatelessWidget {
                         child: Icon(
                           profile.icon,
                           size: 24,
-                          color: (selected == profile.id ||
+                          color:
+                              (selected == profile.id ||
                                   combined.contains(profile.id))
                               ? theme.colorScheme.onPrimary
                               : theme.colorScheme.onSurface,
@@ -541,80 +480,6 @@ class _ProfilePage extends StatelessWidget {
               ),
             ),
           ),
-      ],
-    );
-  }
-}
-
-class _LockPage extends StatelessWidget {
-  const _LockPage({
-    required this.pinController,
-    required this.confirmController,
-    required this.error,
-    required this.onChanged,
-  });
-
-  final TextEditingController pinController;
-  final TextEditingController confirmController;
-  final String error;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = context.strings;
-    final theme = Theme.of(context);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-      children: [
-        Icon(Icons.shield_outlined,
-            size: 54, color: theme.colorScheme.primary),
-        const SizedBox(height: 20),
-        Semantics(
-          header: true,
-          child: Text(
-            strings['onboarding_lock_title'],
-            style: theme.textTheme.displaySmall?.copyWith(fontSize: 32),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          strings['onboarding_lock_body'],
-          style: theme.textTheme.bodyLarge?.copyWith(height: 1.8),
-        ),
-        const SizedBox(height: 28),
-        PinField(
-          label: strings['onboarding_pin_title'],
-          controller: pinController,
-          onChanged: onChanged,
-          semanticLabel: strings['onboarding_pin_title'],
-        ),
-        const SizedBox(height: 14),
-        PinField(
-          label: strings['onboarding_pin_confirm'],
-          controller: confirmController,
-          onChanged: onChanged,
-          onSubmitted: (_) => onChanged(''),
-          semanticLabel: strings['onboarding_pin_confirm'],
-        ),
-        if (error.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              error,
-              style: TextStyle(
-                color: theme.colorScheme.error,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 24),
-        Text(
-          strings['onboarding_skip_pin'],
-          style: theme.textTheme.bodySmall?.copyWith(fontSize: 15),
-        ),
       ],
     );
   }

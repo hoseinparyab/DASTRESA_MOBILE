@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shamsi_date/shamsi_date.dart';
@@ -32,15 +34,36 @@ enum _LibraryShelf { all, device, queue, completed, favorites }
 
 class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _query = '';
   _LibraryShelf _shelf = _LibraryShelf.all;
   BookCategory? _selectedCategory;
   bool _picking = false;
 
+  // Cached study dashboard aggregates so typing/IME animations never recompute
+  // full day/month session rollups on every frame.
+  String? _cachedStudyKey;
+  StudySettings? _cachedStudySettings;
+  DailyStudySummary? _cachedToday;
+  MonthStudySummary? _cachedMonth;
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    if (value.isEmpty) {
+      if (_query.isNotEmpty) setState(() => _query = '');
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted || _query == value) return;
+      setState(() => _query = value);
+    });
   }
 
   Future<void> _openPdf() async {
@@ -391,8 +414,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final progressRepo = ref.watch(readingProgressRepositoryProvider);
     final studyRepo = ref.watch(studyAnalyticsRepositoryProvider);
     final deviceState = ref.watch(deviceLibraryControllerProvider);
-    ref.watch(readingProgressRevisionProvider);
-    ref.watch(studyAnalyticsRevisionProvider);
+    final progressRev = ref.watch(readingProgressRevisionProvider).valueOrNull;
+    final studyRev = ref.watch(studyAnalyticsRevisionProvider).valueOrNull;
 
     final recentDocs = settings.recentDocuments;
     final recentPaths = <String>{for (final d in recentDocs) d.path};
@@ -454,12 +477,15 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       };
     }).toList();
 
+    final categoryByPath = <String, BookCategory>{
+      for (final d in shelfFiltered)
+        d.path: classifyBook(
+          title: d.title,
+          folder: deviceFilesByPath[d.path]?.folder ?? '',
+        ),
+    };
     final categoryCounts = <BookCategory, int>{};
-    for (final d in shelfFiltered) {
-      final cat = classifyBook(
-        title: d.title,
-        folder: deviceFilesByPath[d.path]?.folder ?? '',
-      );
+    for (final cat in categoryByPath.values) {
       categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
     }
     final sortedCategories = categoryCounts.entries.toList()
@@ -481,14 +507,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final filteredDocs = effectiveSelectedCategory == null
         ? shelfFiltered
         : shelfFiltered
-              .where(
-                (d) =>
-                    classifyBook(
-                      title: d.title,
-                      folder: deviceFilesByPath[d.path]?.folder ?? '',
-                    ) ==
-                    effectiveSelectedCategory,
-              )
+              .where((d) => categoryByPath[d.path] == effectiveSelectedCategory)
               .toList();
     final docs = sortLibraryDocuments(
       filteredDocs,
@@ -520,44 +539,55 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             effectiveSelectedCategory != null);
 
     final nowLocal = DateTime.now();
-    final studySettings = studyRepo.loadSettingsSync();
-    final sessions = studyRepo.loadSessionsSync();
-    final segments = studyRepo.loadSegmentsSync();
-    final today = aggregateDay(
-      localDay: nowLocal,
-      segments: segments,
-      sessions: sessions,
-      fa: fa,
-    );
-    final jalaliNow = Jalali.fromDateTime(nowLocal);
-    final completedDates = progressRepo
-        .loadAllSync()
-        .values
-        .where(
-          (p) =>
-              p.status == ReadingStatus.completed && p.completedAtUtc != null,
-        )
-        .map((p) => p.completedAtUtc!)
-        .toList(growable: false);
-    final month = aggregateMonth(
-      year: fa ? jalaliNow.year : nowLocal.year,
-      month: fa ? jalaliNow.month : nowLocal.month,
-      isSolar: fa,
-      todayLocal: nowLocal,
-      segments: segments,
-      completedDatesUtc: completedDates,
-    );
+    final studyCacheKey =
+        '${toLocalDateKey(nowLocal)}|$fa|${studyRev ?? 0}|${progressRev ?? 0}';
+    if (_cachedStudyKey != studyCacheKey ||
+        _cachedStudySettings == null ||
+        _cachedToday == null ||
+        _cachedMonth == null) {
+      final sessions = studyRepo.loadSessionsSync();
+      final segments = studyRepo.loadSegmentsSync();
+      final jalaliNow = Jalali.fromDateTime(nowLocal);
+      final completedDates = progressRepo
+          .loadAllSync()
+          .values
+          .where(
+            (p) =>
+                p.status == ReadingStatus.completed && p.completedAtUtc != null,
+          )
+          .map((p) => p.completedAtUtc!)
+          .toList(growable: false);
+      _cachedStudyKey = studyCacheKey;
+      _cachedStudySettings = studyRepo.loadSettingsSync();
+      _cachedToday = aggregateDay(
+        localDay: nowLocal,
+        segments: segments,
+        sessions: sessions,
+        fa: fa,
+      );
+      _cachedMonth = aggregateMonth(
+        year: fa ? jalaliNow.year : nowLocal.year,
+        month: fa ? jalaliNow.month : nowLocal.month,
+        isSolar: fa,
+        todayLocal: nowLocal,
+        segments: segments,
+        completedDatesUtc: completedDates,
+      );
+    }
+    final studySettings = _cachedStudySettings!;
+    final today = _cachedToday!;
+    final month = _cachedMonth!;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
-        child: ListView.builder(
-          padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
-          itemCount: (allDocs.isEmpty || docs.isEmpty)
-              ? 2
-              : listRows.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return Column(
+        child: Column(
+          children: [
+            // Pinned top header & search bar: stays at the very top so Android
+            // IME never scrolls or rebuilds the TextField while typing.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 10),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   LayoutBuilder(
@@ -635,7 +665,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             headerRow,
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
                             openButton,
                           ],
                         );
@@ -650,39 +680,13 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       );
                     },
                   ),
-                  const SizedBox(height: 16),
-                  StudyDashboardSection(
-                    today: today,
-                    month: month,
-                    settings: studySettings,
-                    fa: fa,
-                    onOpenHistory: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const StudyHistoryScreen(),
-                      ),
-                    ),
-                    onOpenStory: () => showMonthlyStorySheet(
-                      context: context,
-                      summary: month,
-                      fa: fa,
-                      dailyGoalMinutes: studySettings.goal.enabled
-                          ? studySettings.goal.dailyTargetMinutes
-                          : null,
-                    ),
-                    onStartReading: allDocs.isEmpty
-                        ? _openPdf
-                        : () => _openDocument(
-                            allDocs.first.path,
-                            initialPage: allDocs.first.lastPage,
-                          ),
-                  ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: _searchController,
-                          onChanged: (v) => setState(() => _query = v),
+                          onChanged: _onSearchChanged,
                           decoration: InputDecoration(
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(
@@ -697,25 +701,33 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                             suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (_query.isNotEmpty)
-                                  IconButton(
-                                    tooltip: strings['home_search_clear'],
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      setState(() => _query = '');
-                                    },
-                                    icon: const Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                    ),
-                                  ),
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _searchController,
+                                  builder: (context, value, _) {
+                                    if (value.text.isEmpty) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return IconButton(
+                                      tooltip: strings['home_search_clear'],
+                                      onPressed: () {
+                                        _searchDebounce?.cancel();
+                                        _searchController.clear();
+                                        setState(() => _query = '');
+                                      },
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                      ),
+                                    );
+                                  },
+                                ),
                                 IconButton(
                                   tooltip: fa
                                       ? 'جست‌وجو در متن و یادداشت‌ها'
                                       : 'Global search',
                                   onPressed: () => showGlobalSearchSheet(
                                     context,
-                                    initialQuery: _query,
+                                    initialQuery: _searchController.text,
                                   ),
                                   icon: const Icon(
                                     Icons.manage_search_rounded,
@@ -824,665 +836,766 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  if (deviceState.supported &&
-                      deviceState.checked &&
-                      !deviceState.hasPermission) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.3,
-                          ),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.folder_copy_outlined,
-                            size: 20,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              fa
-                                  ? 'برای نمایش همهٔ PDFهای دستگاه، دسترسی فایل را فعال کنید.'
-                                  : 'Allow file access to load all device PDFs.',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton.tonal(
-                            key: const ValueKey('library_grant_storage_access'),
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                            ),
-                            onPressed: () => ref
-                                .read(deviceLibraryControllerProvider.notifier)
-                                .requestPermissionAndScan(),
-                            child: Text(fa ? 'فعال‌سازی' : 'Allow'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final entry in [
-                          (
-                            _LibraryShelf.all,
-                            fa ? 'همه' : 'All',
-                            allDocs.length,
-                            Icons.library_books_outlined,
-                          ),
-                          if (deviceState.hasPermission)
-                            (
-                              _LibraryShelf.device,
-                              fa ? 'دستگاه' : 'Device',
-                              deviceState.files.length,
-                              Icons.folder_outlined,
-                            ),
-                          (
-                            _LibraryShelf.queue,
-                            fa ? 'صف' : 'Queue',
-                            queueCount,
-                            Icons.playlist_play_rounded,
-                          ),
-                          (
-                            _LibraryShelf.completed,
-                            fa ? 'خوانده' : 'Done',
-                            completedCount,
-                            Icons.task_alt_rounded,
-                          ),
-                          (
-                            _LibraryShelf.favorites,
-                            fa ? 'برگزیده' : 'Fav',
-                            favoriteCount,
-                            Icons.star_outline_rounded,
-                          ),
-                        ])
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 6),
-                            child: ChoiceChip(
-                              key: ValueKey('library_shelf_${entry.$1.name}'),
-                              showCheckmark: false,
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              avatar: Icon(
-                                entry.$4,
-                                size: 16,
-                                color: activeShelf == entry.$1
-                                    ? theme.colorScheme.primary
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                              label: Text(
-                                entry.$3 > 0
-                                    ? '${entry.$2} ${fa ? toPersianDigits('${entry.$3}') : entry.$3}'
-                                    : entry.$2,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  fontWeight: activeShelf == entry.$1
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              selected: activeShelf == entry.$1,
-                              onSelected: (_) =>
-                                  setState(() => _shelf = entry.$1),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (showCategoryChips) ...[
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 6),
-                            child: ChoiceChip(
-                              key: const ValueKey('library_category_all'),
-                              showCheckmark: false,
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              label: Text(
-                                fa ? 'همه' : 'All',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: effectiveSelectedCategory == null
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                              selected: effectiveSelectedCategory == null,
-                              onSelected: (_) =>
-                                  setState(() => _selectedCategory = null),
-                            ),
-                          ),
-                          for (final catEntry in sortedCategories)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 6),
-                              child: ChoiceChip(
-                                key: ValueKey(
-                                  'library_category_${catEntry.key.name}',
-                                ),
-                                showCheckmark: false,
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                label: Text(
-                                  fa
-                                      ? '${catEntry.key.shortLabel(fa)} ${toPersianDigits('${catEntry.value}')}'
-                                      : '${catEntry.key.shortLabel(fa)} ${catEntry.value}',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontWeight:
-                                        effectiveSelectedCategory ==
-                                            catEntry.key
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                  ),
-                                ),
-                                selected:
-                                    effectiveSelectedCategory == catEntry.key,
-                                onSelected: (_) => setState(
-                                  () => _selectedCategory = catEntry.key,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
                 ],
-              );
-            }
-
-            if (allDocs.isEmpty) {
-              return Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: theme.dividerColor),
-                ),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.menu_book_outlined,
-                      size: 44,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      strings['home_no_recent'],
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: _openPdf,
-                      icon: const Icon(Icons.folder_open_rounded),
-                      label: Text(strings['home_open_first_pdf']),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            if (docs.isEmpty) {
-              final emptyMessage = q.isNotEmpty
-                  ? strings['home_search_empty']
-                  : switch (activeShelf) {
-                      _LibraryShelf.device =>
-                        deviceState.scanning
-                            ? (fa
-                                  ? 'در حال جست‌وجوی PDFهای دستگاه…'
-                                  : 'Scanning device PDFs…')
-                            : (fa
-                                  ? 'فایل PDF جدیدی روی دستگاه پیدا نشد.'
-                                  : 'No PDF files found on device.'),
-                      _LibraryShelf.queue =>
-                        fa
-                            ? 'کتابی در صف خواندن نیست؛ با آیکون صف روی هر کتاب آن را اضافه کنید.'
-                            : 'No books in your reading queue yet.',
-                      _LibraryShelf.completed =>
-                        fa
-                            ? 'هنوز کتابی به‌عنوان خوانده‌شده علامت‌گذاری نشده است.'
-                            : 'No completed books yet.',
-                      _LibraryShelf.favorites =>
-                        fa
-                            ? 'هنوز کتابی به علاقه‌مندی‌ها اضافه نشده است.'
-                            : 'No favorite books yet.',
-                      _LibraryShelf.all => strings['home_no_recent'],
-                    };
-              return Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  emptyMessage,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
-                ),
-              );
-            }
-
-            final row = listRows[index - 1];
-            if (row is LibrarySection) {
-              return Padding(
-                padding: EdgeInsets.only(top: index == 1 ? 2 : 12, bottom: 8),
-                child: Row(
-                  children: [
-                    Icon(
-                      groupMode == LibraryGroupMode.folder
-                          ? Icons.folder_outlined
-                          : groupMode == LibraryGroupMode.status
-                          ? Icons.layers_outlined
-                          : Icons.category_outlined,
-                      size: 18,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        row.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      fa
-                          ? '${toPersianDigits('${row.docs.length}')} مورد'
-                          : '${row.docs.length}',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            final doc = row as RecentDocument;
-            final isRecent = recentPaths.contains(doc.path);
-            final deviceMeta = deviceFilesByPath[doc.path];
-            final bookCategory = classifyBook(
-              title: doc.title,
-              folder: deviceMeta?.folder ?? '',
-            );
-            final progress = progressRepo.findByPathSync(doc.path);
-            final displayTitle = doc.title.replaceAll(
-              RegExp(r'\.pdf$', caseSensitive: false),
-              '',
-            );
-            final currentPage = progress?.safeCurrentPage ?? doc.lastPage;
-            final totalPages = progress?.hasKnownPageCount == true
-                ? progress!.sourcePageCount!
-                : null;
-            final remaining = progress?.remainingAfterCurrent;
-            final pct = progress != null && progress.hasKnownPageCount
-                ? progress.positionPercent.round()
-                : null;
-            final completed = progress?.status == ReadingStatus.completed;
-            final isFavorite = progress?.isFavorite == true;
-            final inQueue = progress?.inReadingQueue == true;
-            final viewed = progress?.viewedPageCount ?? 0;
-            final resumePage = currentPage < 1 ? 1 : currentPage;
-            final docId = progress?.documentId ?? sha256Hex(doc.path);
-
-            String n(int v) => fa ? toPersianDigits('$v') : '$v';
-            String formatBytes(int bytes) {
-              if (bytes <= 0) return '';
-              final kb = bytes / 1024;
-              if (kb < 1024) {
-                return fa
-                    ? '${toPersianDigits(kb.round().toString())} کیلوبایت'
-                    : '${kb.round()} KB';
-              }
-              final mb = (kb / 1024).toStringAsFixed(1);
-              return fa ? '${toPersianDigits(mb)} مگابایت' : '$mb MB';
-            }
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(color: theme.dividerColor),
               ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                onTap: () => _openDocument(doc.path, initialPage: resumePage),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          PdfCoverThumbnail(
-                            path: doc.path,
-                            width: 56,
-                            height: 76,
-                            borderRadius: 10,
-                            completed: completed,
+            ),
+            Expanded(
+              child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                itemCount: (allDocs.isEmpty || docs.isEmpty)
+                    ? 2
+                    : listRows.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (q.isEmpty) ...[
+                          RepaintBoundary(
+                            child: StudyDashboardSection(
+                              today: today,
+                              month: month,
+                              settings: studySettings,
+                              fa: fa,
+                              onOpenHistory: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const StudyHistoryScreen(),
+                                ),
+                              ),
+                              onOpenStory: () => showMonthlyStorySheet(
+                                context: context,
+                                summary: month,
+                                fa: fa,
+                                dailyGoalMinutes: studySettings.goal.enabled
+                                    ? studySettings.goal.dailyTargetMinutes
+                                    : null,
+                              ),
+                              onStartReading: allDocs.isEmpty
+                                  ? _openPdf
+                                  : () => _openDocument(
+                                      allDocs.first.path,
+                                      initialPage: allDocs.first.lastPage,
+                                    ),
+                            ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          const SizedBox(height: 12),
+                        ],
+                        if (deviceState.supported &&
+                            deviceState.checked &&
+                            !deviceState.hasPermission) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: theme.colorScheme.primary.withValues(
+                                  alpha: 0.3,
+                                ),
+                              ),
+                            ),
+                            child: Row(
                               children: [
-                                Text(
-                                  displayTitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
+                                Icon(
+                                  Icons.folder_copy_outlined,
+                                  size: 20,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    fa
+                                        ? 'برای نمایش همهٔ PDFهای دستگاه، دسترسی فایل را فعال کنید.'
+                                        : 'Allow file access to load all device PDFs.',
+                                    style: theme.textTheme.bodySmall,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  totalPages != null
-                                      ? (fa
-                                            ? 'صفحهٔ ${n(resumePage)} از ${n(totalPages)}'
-                                            : 'Page $resumePage of $totalPages')
-                                      : (!isRecent && deviceMeta != null)
-                                      ? [
-                                          if (deviceMeta.folder.isNotEmpty)
-                                            deviceMeta.folder,
-                                          if (deviceMeta.sizeBytes > 0)
-                                            formatBytes(deviceMeta.sizeBytes),
-                                          fa ? 'روی دستگاه' : 'On device',
-                                        ].join(' • ')
-                                      : (fa
-                                            ? '${strings['home_last_read']}: ${n(resumePage)}'
-                                            : '${strings['home_last_read']}: $resumePage'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall,
+                                const SizedBox(width: 8),
+                                FilledButton.tonal(
+                                  key: const ValueKey(
+                                    'library_grant_storage_access',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                  ),
+                                  onPressed: () => ref
+                                      .read(
+                                        deviceLibraryControllerProvider
+                                            .notifier,
+                                      )
+                                      .requestPermissionAndScan(),
+                                  child: Text(fa ? 'فعال‌سازی' : 'Allow'),
                                 ),
-                                if (bookCategory != BookCategory.other ||
-                                    groupMode ==
-                                        LibraryGroupMode.smartCategory ||
-                                    sortMode == LibrarySortMode.category) ...[
-                                  const SizedBox(height: 6),
-                                  Container(
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final entry in [
+                                (
+                                  _LibraryShelf.all,
+                                  fa ? 'همه' : 'All',
+                                  allDocs.length,
+                                  Icons.library_books_outlined,
+                                ),
+                                if (deviceState.hasPermission)
+                                  (
+                                    _LibraryShelf.device,
+                                    fa ? 'دستگاه' : 'Device',
+                                    deviceState.files.length,
+                                    Icons.folder_outlined,
+                                  ),
+                                (
+                                  _LibraryShelf.queue,
+                                  fa ? 'صف' : 'Queue',
+                                  queueCount,
+                                  Icons.playlist_play_rounded,
+                                ),
+                                (
+                                  _LibraryShelf.completed,
+                                  fa ? 'خوانده' : 'Done',
+                                  completedCount,
+                                  Icons.task_alt_rounded,
+                                ),
+                                (
+                                  _LibraryShelf.favorites,
+                                  fa ? 'برگزیده' : 'Fav',
+                                  favoriteCount,
+                                  Icons.star_outline_rounded,
+                                ),
+                              ])
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 6,
+                                  ),
+                                  child: ChoiceChip(
+                                    key: ValueKey(
+                                      'library_shelf_${entry.$1.name}',
+                                    ),
+                                    showCheckmark: false,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    avatar: Icon(
+                                      entry.$4,
+                                      size: 16,
+                                      color: activeShelf == entry.$1
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                    label: Text(
+                                      entry.$3 > 0
+                                          ? '${entry.$2} ${fa ? toPersianDigits('${entry.$3}') : entry.$3}'
+                                          : entry.$2,
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            fontWeight: activeShelf == entry.$1
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
+                                    ),
+                                    selected: activeShelf == entry.$1,
+                                    onSelected: (_) =>
+                                        setState(() => _shelf = entry.$1),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (showCategoryChips) ...[
+                          const SizedBox(height: 8),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 6,
+                                  ),
+                                  child: ChoiceChip(
+                                    key: const ValueKey('library_category_all'),
+                                    showCheckmark: false,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
                                       vertical: 2,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.primaryContainer
-                                          .withValues(alpha: 0.55),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      bookCategory.label(fa),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    label: Text(
+                                      fa ? 'همه' : 'All',
                                       style: theme.textTheme.labelSmall
                                           ?.copyWith(
-                                            color: theme.colorScheme.primary,
-                                            fontWeight: FontWeight.w600,
+                                            fontWeight:
+                                                effectiveSelectedCategory ==
+                                                    null
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
                                           ),
                                     ),
+                                    selected: effectiveSelectedCategory == null,
+                                    onSelected: (_) => setState(
+                                      () => _selectedCategory = null,
+                                    ),
                                   ),
-                                ],
+                                ),
+                                for (final catEntry in sortedCategories)
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      end: 6,
+                                    ),
+                                    child: ChoiceChip(
+                                      key: ValueKey(
+                                        'library_category_${catEntry.key.name}',
+                                      ),
+                                      showCheckmark: false,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      label: Text(
+                                        fa
+                                            ? '${catEntry.key.shortLabel(fa)} ${toPersianDigits('${catEntry.value}')}'
+                                            : '${catEntry.key.shortLabel(fa)} ${catEntry.value}',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              fontWeight:
+                                                  effectiveSelectedCategory ==
+                                                      catEntry.key
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                            ),
+                                      ),
+                                      selected:
+                                          effectiveSelectedCategory ==
+                                          catEntry.key,
+                                      onSelected: (_) => setState(
+                                        () => _selectedCategory = catEntry.key,
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
-                          PopupMenuButton<String>(
-                            tooltip: strings['reader_menu'],
-                            onSelected: (action) {
-                              if (action == 'queue') {
-                                _toggleQueue(doc, progress, fa);
-                              } else if (action == 'completed') {
-                                _toggleCompleted(doc, progress, fa);
-                              } else if (action == 'delete') {
-                                _removeRecentWithPolicy(doc, progress, fa);
-                              }
-                            },
-                            itemBuilder: (_) => [
-                              if (!completed)
-                                PopupMenuItem(
-                                  value: 'queue',
-                                  child: ListTile(
-                                    leading: Icon(
-                                      inQueue
-                                          ? Icons.playlist_add_check_rounded
-                                          : Icons.playlist_add_rounded,
-                                    ),
-                                    title: Text(
-                                      inQueue
-                                          ? (fa
-                                                ? 'حذف از صف خواندن'
-                                                : 'Remove from queue')
-                                          : (fa
-                                                ? 'افزودن به صف خواندن'
-                                                : 'Add to queue'),
-                                    ),
-                                  ),
-                                ),
-                              PopupMenuItem(
-                                value: 'completed',
-                                child: ListTile(
-                                  leading: Icon(
-                                    completed
-                                        ? Icons.replay_rounded
-                                        : Icons.task_alt_rounded,
-                                  ),
-                                  title: Text(
-                                    completed
-                                        ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
-                                        : (fa
-                                              ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
-                                              : 'Mark completed'),
-                                  ),
-                                ),
-                              ),
-                              if (isRecent)
-                                PopupMenuItem(
-                                  value: 'delete',
-                                  child: ListTile(
-                                    leading: const Icon(
-                                      Icons.delete_outline_rounded,
-                                    ),
-                                    title: Text(strings['home_remove']),
-                                  ),
-                                ),
-                            ],
+                        ],
+                        const SizedBox(height: 12),
+                      ],
+                    );
+                  }
+
+                  if (allDocs.isEmpty) {
+                    return Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: theme.dividerColor),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.menu_book_outlined,
+                            size: 44,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            strings['home_no_recent'],
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyLarge,
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                            onPressed: _openPdf,
+                            icon: const Icon(Icons.folder_open_rounded),
+                            label: Text(strings['home_open_first_pdf']),
                           ),
                         ],
                       ),
-                      if (totalPages != null &&
-                          remaining != null &&
-                          pct != null) ...[
-                        const SizedBox(height: 10),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            minHeight: 7,
-                            value: progress!.positionFraction,
+                    );
+                  }
+
+                  if (docs.isEmpty) {
+                    final emptyMessage = q.isNotEmpty
+                        ? strings['home_search_empty']
+                        : switch (activeShelf) {
+                            _LibraryShelf.device =>
+                              deviceState.scanning
+                                  ? (fa
+                                        ? 'در حال جست‌وجوی PDFهای دستگاه…'
+                                        : 'Scanning device PDFs…')
+                                  : (fa
+                                        ? 'فایل PDF جدیدی روی دستگاه پیدا نشد.'
+                                        : 'No PDF files found on device.'),
+                            _LibraryShelf.queue =>
+                              fa
+                                  ? 'کتابی در صف خواندن نیست؛ با آیکون صف روی هر کتاب آن را اضافه کنید.'
+                                  : 'No books in your reading queue yet.',
+                            _LibraryShelf.completed =>
+                              fa
+                                  ? 'هنوز کتابی به‌عنوان خوانده‌شده علامت‌گذاری نشده است.'
+                                  : 'No completed books yet.',
+                            _LibraryShelf.favorites =>
+                              fa
+                                  ? 'هنوز کتابی به علاقه‌مندی‌ها اضافه نشده است.'
+                                  : 'No favorite books yet.',
+                            _LibraryShelf.all => strings['home_no_recent'],
+                          };
+                    return Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        emptyMessage,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
+                      ),
+                    );
+                  }
+
+                  final row = listRows[index - 1];
+                  if (row is LibrarySection) {
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        top: index == 1 ? 2 : 12,
+                        bottom: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            groupMode == LibraryGroupMode.folder
+                                ? Icons.folder_outlined
+                                : groupMode == LibraryGroupMode.status
+                                ? Icons.layers_outlined
+                                : Icons.category_outlined,
+                            size: 18,
+                            color: theme.colorScheme.primary,
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              row.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            fa
+                                ? '${toPersianDigits('${row.docs.length}')} مورد'
+                                : '${row.docs.length}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+
+                  final doc = row as RecentDocument;
+                  final isRecent = recentPaths.contains(doc.path);
+                  final deviceMeta = deviceFilesByPath[doc.path];
+                  final bookCategory = classifyBook(
+                    title: doc.title,
+                    folder: deviceMeta?.folder ?? '',
+                  );
+                  final progress = progressRepo.findByPathSync(doc.path);
+                  final displayTitle = doc.title.replaceAll(
+                    RegExp(r'\.pdf$', caseSensitive: false),
+                    '',
+                  );
+                  final currentPage = progress?.safeCurrentPage ?? doc.lastPage;
+                  final totalPages = progress?.hasKnownPageCount == true
+                      ? progress!.sourcePageCount!
+                      : null;
+                  final remaining = progress?.remainingAfterCurrent;
+                  final pct = progress != null && progress.hasKnownPageCount
+                      ? progress.positionPercent.round()
+                      : null;
+                  final completed = progress?.status == ReadingStatus.completed;
+                  final isFavorite = progress?.isFavorite == true;
+                  final inQueue = progress?.inReadingQueue == true;
+                  final viewed = progress?.viewedPageCount ?? 0;
+                  final resumePage = currentPage < 1 ? 1 : currentPage;
+                  final docId = progress?.documentId ?? sha256Hex(doc.path);
+
+                  String n(int v) => fa ? toPersianDigits('$v') : '$v';
+                  String formatBytes(int bytes) {
+                    if (bytes <= 0) return '';
+                    final kb = bytes / 1024;
+                    if (kb < 1024) {
+                      return fa
+                          ? '${toPersianDigits(kb.round().toString())} کیلوبایت'
+                          : '${kb.round()} KB';
+                    }
+                    final mb = (kb / 1024).toStringAsFixed(1);
+                    return fa ? '${toPersianDigits(mb)} مگابایت' : '$mb MB';
+                  }
+
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: theme.dividerColor),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () =>
+                          _openDocument(doc.path, initialPage: resumePage),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              fa
-                                  ? '${n(remaining)} صفحه باقی‌مانده'
-                                  : '$remaining pages remaining',
-                              style: theme.textTheme.bodySmall,
+                            Row(
+                              children: [
+                                PdfCoverThumbnail(
+                                  path: doc.path,
+                                  width: 56,
+                                  height: 76,
+                                  borderRadius: 10,
+                                  completed: completed,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        displayTitle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        totalPages != null
+                                            ? (fa
+                                                  ? 'صفحهٔ ${n(resumePage)} از ${n(totalPages)}'
+                                                  : 'Page $resumePage of $totalPages')
+                                            : (!isRecent && deviceMeta != null)
+                                            ? [
+                                                if (deviceMeta
+                                                    .folder
+                                                    .isNotEmpty)
+                                                  deviceMeta.folder,
+                                                if (deviceMeta.sizeBytes > 0)
+                                                  formatBytes(
+                                                    deviceMeta.sizeBytes,
+                                                  ),
+                                                fa ? 'روی دستگاه' : 'On device',
+                                              ].join(' • ')
+                                            : (fa
+                                                  ? '${strings['home_last_read']}: ${n(resumePage)}'
+                                                  : '${strings['home_last_read']}: $resumePage'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                      if (bookCategory != BookCategory.other ||
+                                          groupMode ==
+                                              LibraryGroupMode.smartCategory ||
+                                          sortMode ==
+                                              LibrarySortMode.category) ...[
+                                        const SizedBox(height: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: theme
+                                                .colorScheme
+                                                .primaryContainer
+                                                .withValues(alpha: 0.55),
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            bookCategory.label(fa),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      theme.colorScheme.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuButton<String>(
+                                  tooltip: strings['reader_menu'],
+                                  onSelected: (action) {
+                                    if (action == 'queue') {
+                                      _toggleQueue(doc, progress, fa);
+                                    } else if (action == 'completed') {
+                                      _toggleCompleted(doc, progress, fa);
+                                    } else if (action == 'delete') {
+                                      _removeRecentWithPolicy(
+                                        doc,
+                                        progress,
+                                        fa,
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (!completed)
+                                      PopupMenuItem(
+                                        value: 'queue',
+                                        child: ListTile(
+                                          leading: Icon(
+                                            inQueue
+                                                ? Icons
+                                                      .playlist_add_check_rounded
+                                                : Icons.playlist_add_rounded,
+                                          ),
+                                          title: Text(
+                                            inQueue
+                                                ? (fa
+                                                      ? 'حذف از صف خواندن'
+                                                      : 'Remove from queue')
+                                                : (fa
+                                                      ? 'افزودن به صف خواندن'
+                                                      : 'Add to queue'),
+                                          ),
+                                        ),
+                                      ),
+                                    PopupMenuItem(
+                                      value: 'completed',
+                                      child: ListTile(
+                                        leading: Icon(
+                                          completed
+                                              ? Icons.replay_rounded
+                                              : Icons.task_alt_rounded,
+                                        ),
+                                        title: Text(
+                                          completed
+                                              ? (fa
+                                                    ? 'بازگشایی مطالعه'
+                                                    : 'Reopen')
+                                              : (fa
+                                                    ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                                    : 'Mark completed'),
+                                        ),
+                                      ),
+                                    ),
+                                    if (isRecent)
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: ListTile(
+                                          leading: const Icon(
+                                            Icons.delete_outline_rounded,
+                                          ),
+                                          title: Text(strings['home_remove']),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                             ),
-                            Text(
-                              fa
-                                  ? '${n(pct)}٪ موقعیت مطالعه'
-                                  : '$pct% reading position',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (viewed > 0)
-                              Text(
-                                fa
-                                    ? '${n(viewed)} صفحه مشاهده‌شده'
-                                    : '$viewed viewed pages',
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            if (completed)
-                              Text(
-                                fa ? 'خوانده‌شده' : 'Completed',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w700,
+                            if (totalPages != null &&
+                                remaining != null &&
+                                pct != null) ...[
+                              const SizedBox(height: 10),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  minHeight: 7,
+                                  value: progress!.positionFraction,
                                 ),
                               ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 4,
+                                children: [
+                                  Text(
+                                    fa
+                                        ? '${n(remaining)} صفحه باقی‌مانده'
+                                        : '$remaining pages remaining',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                  Text(
+                                    fa
+                                        ? '${n(pct)}٪ موقعیت مطالعه'
+                                        : '$pct% reading position',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (viewed > 0)
+                                    Text(
+                                      fa
+                                          ? '${n(viewed)} صفحه مشاهده‌شده'
+                                          : '$viewed viewed pages',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  if (completed)
+                                    Text(
+                                      fa ? 'خوانده‌شده' : 'Completed',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme.colorScheme.primary,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (!completed)
+                                      _ShelfToggleIconButton(
+                                        key: ValueKey(
+                                          'library_queue_toggle_$docId',
+                                        ),
+                                        selected: inQueue,
+                                        tooltip: inQueue
+                                            ? (fa
+                                                  ? 'حذف از صف خواندن'
+                                                  : 'Remove from reading queue')
+                                            : (fa
+                                                  ? 'افزودن به صف خواندن'
+                                                  : 'Add to reading queue'),
+                                        icon: Icons.playlist_add_rounded,
+                                        selectedIcon:
+                                            Icons.playlist_add_check_rounded,
+                                        onPressed: () =>
+                                            _toggleQueue(doc, progress, fa),
+                                      ),
+                                    if (!completed) const SizedBox(width: 6),
+                                    _ShelfToggleIconButton(
+                                      key: ValueKey(
+                                        'library_completed_toggle_$docId',
+                                      ),
+                                      selected: completed,
+                                      tooltip: completed
+                                          ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
+                                          : (fa
+                                                ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
+                                                : 'Mark completed'),
+                                      icon: Icons.task_alt_rounded,
+                                      selectedIcon: Icons.check_circle_rounded,
+                                      onPressed: () =>
+                                          _toggleCompleted(doc, progress, fa),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _ShelfToggleIconButton(
+                                      key: ValueKey(
+                                        'library_favorite_toggle_$docId',
+                                      ),
+                                      selected: isFavorite,
+                                      selectedColor: const Color(0xFFF59E0B),
+                                      tooltip: isFavorite
+                                          ? (fa
+                                                ? 'حذف از علاقه‌مندی‌ها'
+                                                : 'Unfavorite')
+                                          : (fa
+                                                ? 'افزودن به علاقه‌مندی‌ها'
+                                                : 'Favorite'),
+                                      icon: Icons.star_outline_rounded,
+                                      selectedIcon: Icons.star_rounded,
+                                      onPressed: () =>
+                                          _toggleFavorite(doc, progress, fa),
+                                    ),
+                                  ],
+                                ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: () =>
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => HighlightsTab(
+                                                initialDocumentId: docId,
+                                                showBackButton: true,
+                                              ),
+                                            ),
+                                          ),
+                                      icon: const Icon(
+                                        Icons.sticky_note_2_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        fa
+                                            ? 'یادداشت‌های این کتاب'
+                                            : 'Book notes',
+                                      ),
+                                    ),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => _openDocument(
+                                        doc.path,
+                                        initialPage: resumePage,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.play_arrow_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        progress == null && resumePage <= 1
+                                            ? (fa
+                                                  ? 'شروع مطالعه'
+                                                  : 'Start reading')
+                                            : (fa
+                                                  ? 'ادامهٔ مطالعه'
+                                                  : 'Resume reading'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ],
                         ),
-                      ],
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!completed)
-                                _ShelfToggleIconButton(
-                                  key: ValueKey('library_queue_toggle_$docId'),
-                                  selected: inQueue,
-                                  tooltip: inQueue
-                                      ? (fa
-                                            ? 'حذف از صف خواندن'
-                                            : 'Remove from reading queue')
-                                      : (fa
-                                            ? 'افزودن به صف خواندن'
-                                            : 'Add to reading queue'),
-                                  icon: Icons.playlist_add_rounded,
-                                  selectedIcon:
-                                      Icons.playlist_add_check_rounded,
-                                  onPressed: () =>
-                                      _toggleQueue(doc, progress, fa),
-                                ),
-                              if (!completed) const SizedBox(width: 6),
-                              _ShelfToggleIconButton(
-                                key: ValueKey(
-                                  'library_completed_toggle_$docId',
-                                ),
-                                selected: completed,
-                                tooltip: completed
-                                    ? (fa ? 'بازگشایی مطالعه' : 'Reopen')
-                                    : (fa
-                                          ? 'علامت‌گذاری به‌عنوان خوانده‌شده'
-                                          : 'Mark completed'),
-                                icon: Icons.task_alt_rounded,
-                                selectedIcon: Icons.check_circle_rounded,
-                                onPressed: () =>
-                                    _toggleCompleted(doc, progress, fa),
-                              ),
-                              const SizedBox(width: 6),
-                              _ShelfToggleIconButton(
-                                key: ValueKey('library_favorite_toggle_$docId'),
-                                selected: isFavorite,
-                                selectedColor: const Color(0xFFF59E0B),
-                                tooltip: isFavorite
-                                    ? (fa
-                                          ? 'حذف از علاقه‌مندی‌ها'
-                                          : 'Unfavorite')
-                                    : (fa
-                                          ? 'افزودن به علاقه‌مندی‌ها'
-                                          : 'Favorite'),
-                                icon: Icons.star_outline_rounded,
-                                selectedIcon: Icons.star_rounded,
-                                onPressed: () =>
-                                    _toggleFavorite(doc, progress, fa),
-                              ),
-                            ],
-                          ),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              TextButton.icon(
-                                onPressed: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => HighlightsTab(
-                                      initialDocumentId: docId,
-                                      showBackButton: true,
-                                    ),
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.sticky_note_2_outlined,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  fa ? 'یادداشت‌های این کتاب' : 'Book notes',
-                                ),
-                              ),
-                              FilledButton.tonalIcon(
-                                onPressed: () => _openDocument(
-                                  doc.path,
-                                  initialPage: resumePage,
-                                ),
-                                icon: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  progress == null && resumePage <= 1
-                                      ? (fa ? 'شروع مطالعه' : 'Start reading')
-                                      : (fa
-                                            ? 'ادامهٔ مطالعه'
-                                            : 'Resume reading'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
                       ),
-                    ],
-                  ),
-                ),
+                    ),
+                  );
+                },
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );

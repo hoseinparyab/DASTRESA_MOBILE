@@ -126,10 +126,6 @@ class _AppShellState extends ConsumerState<AppShell>
 
   Future<void> _selectTab(int next) async {
     if (next == _index) return;
-    if (next == 3) {
-      final unlocked = await unlockSettingsGate(context, ref);
-      if (!unlocked || !mounted) return;
-    }
     setState(() {
       _index = next;
       if (next < 3) _mountedTabs.add(next);
@@ -437,6 +433,7 @@ class _AppShellState extends ConsumerState<AppShell>
         if (isWide) {
           return Scaffold(
             key: _scaffoldKey,
+            resizeToAvoidBottomInset: _index == 3,
             drawer: drawer,
             body: Row(
               children: [
@@ -450,6 +447,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
         return Scaffold(
           key: _scaffoldKey,
+          resizeToAvoidBottomInset: _index == 3,
           drawer: drawer,
           body: body,
           bottomNavigationBar: DecoratedBox(
