@@ -39,11 +39,14 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialQuery,
   );
+  final FocusNode _searchFocusNode = FocusNode();
   Timer? _debounce;
+  Timer? _focusTimer;
   String _query = '';
   _SearchTab _tab = _SearchTab.all;
   int _passageLimit = 25;
   int _searchToken = 0;
+  int _unindexedCount = 0;
   bool _searching = false;
   List<GlobalSearchResult> _books = const [];
   List<GlobalSearchResult> _passages = const [];
@@ -52,15 +55,32 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
   @override
   void initState() {
     super.initState();
+    final recents = ref.read(settingsControllerProvider).recentDocuments;
+    final indexRepo = ref.read(searchIndexRepositoryProvider);
+    final progressRepo = ref.read(readingProgressRepositoryProvider);
+    _unindexedCount = recents.where((d) {
+      final id =
+          progressRepo.findByPathSync(d.path)?.documentId ?? sha256Hex(d.path);
+      return indexRepo.indexedPageCount(id) == 0;
+    }).length;
     if (widget.initialQuery.trim().isNotEmpty) {
       _query = widget.initialQuery;
       WidgetsBinding.instance.addPostFrameCallback((_) => _runSearch());
     }
+    // Defer IME keyboard focus until after the bottom-sheet entrance finishes
+    // so both animations do not compete for the same frames.
+    _focusTimer = Timer(const Duration(milliseconds: 240), () {
+      if (mounted) {
+        _searchFocusNode.requestFocus();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _focusTimer?.cancel();
     _debounce?.cancel();
+    _searchFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -220,16 +240,8 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final fa = ref.watch(settingsControllerProvider).language == AppLanguage.fa;
-    final recents = ref.watch(settingsControllerProvider).recentDocuments;
-    final indexRepo = ref.watch(searchIndexRepositoryProvider);
-    final progressRepo = ref.watch(readingProgressRepositoryProvider);
     final theme = Theme.of(context);
-
-    final unindexedCount = recents.where((d) {
-      final id =
-          progressRepo.findByPathSync(d.path)?.documentId ?? sha256Hex(d.path);
-      return indexRepo.indexedPageCount(id) == 0;
-    }).length;
+    final unindexedCount = _unindexedCount;
 
     final visible = <GlobalSearchResult>[
       if (_tab == _SearchTab.all || _tab == _SearchTab.books) ..._books,
@@ -249,7 +261,7 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
               child: TextField(
                 controller: _controller,
-                autofocus: true,
+                focusNode: _searchFocusNode,
                 onChanged: _onQueryChanged,
                 decoration: InputDecoration(
                   hintText: fa
@@ -407,12 +419,11 @@ class _GlobalSearchSheetState extends ConsumerState<_GlobalSearchSheet> {
                                       context,
                                       path: item.documentPath,
                                       initialPage: item.sourcePage ?? 1,
-                                      initialAnchorText:
-                                          item.sourcePage != null
-                                              ? item.snippet
-                                                  .replaceAll('…', '')
-                                                  .trim()
-                                              : null,
+                                      initialAnchorText: item.sourcePage != null
+                                          ? item.snippet
+                                                .replaceAll('…', '')
+                                                .trim()
+                                          : null,
                                     );
                                   },
                           ),

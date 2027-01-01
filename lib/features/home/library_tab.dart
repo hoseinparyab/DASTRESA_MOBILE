@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shamsi_date/shamsi_date.dart';
@@ -32,15 +34,36 @@ enum _LibraryShelf { all, device, queue, completed, favorites }
 
 class _LibraryTabState extends ConsumerState<LibraryTab> {
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
   String _query = '';
   _LibraryShelf _shelf = _LibraryShelf.all;
   BookCategory? _selectedCategory;
   bool _picking = false;
 
+  // Cached study dashboard aggregates so typing/IME animations never recompute
+  // full day/month session rollups on every frame.
+  String? _cachedStudyKey;
+  StudySettings? _cachedStudySettings;
+  DailyStudySummary? _cachedToday;
+  MonthStudySummary? _cachedMonth;
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    if (value.isEmpty) {
+      if (_query.isNotEmpty) setState(() => _query = '');
+      return;
+    }
+    _searchDebounce = Timer(const Duration(milliseconds: 160), () {
+      if (!mounted || _query == value) return;
+      setState(() => _query = value);
+    });
   }
 
   Future<void> _openPdf() async {
@@ -391,8 +414,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final progressRepo = ref.watch(readingProgressRepositoryProvider);
     final studyRepo = ref.watch(studyAnalyticsRepositoryProvider);
     final deviceState = ref.watch(deviceLibraryControllerProvider);
-    ref.watch(readingProgressRevisionProvider);
-    ref.watch(studyAnalyticsRevisionProvider);
+    final progressRev = ref.watch(readingProgressRevisionProvider).valueOrNull;
+    final studyRev = ref.watch(studyAnalyticsRevisionProvider).valueOrNull;
 
     final recentDocs = settings.recentDocuments;
     final recentPaths = <String>{for (final d in recentDocs) d.path};
@@ -454,12 +477,15 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
       };
     }).toList();
 
+    final categoryByPath = <String, BookCategory>{
+      for (final d in shelfFiltered)
+        d.path: classifyBook(
+          title: d.title,
+          folder: deviceFilesByPath[d.path]?.folder ?? '',
+        ),
+    };
     final categoryCounts = <BookCategory, int>{};
-    for (final d in shelfFiltered) {
-      final cat = classifyBook(
-        title: d.title,
-        folder: deviceFilesByPath[d.path]?.folder ?? '',
-      );
+    for (final cat in categoryByPath.values) {
       categoryCounts[cat] = (categoryCounts[cat] ?? 0) + 1;
     }
     final sortedCategories = categoryCounts.entries.toList()
@@ -481,14 +507,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
     final filteredDocs = effectiveSelectedCategory == null
         ? shelfFiltered
         : shelfFiltered
-              .where(
-                (d) =>
-                    classifyBook(
-                      title: d.title,
-                      folder: deviceFilesByPath[d.path]?.folder ?? '',
-                    ) ==
-                    effectiveSelectedCategory,
-              )
+              .where((d) => categoryByPath[d.path] == effectiveSelectedCategory)
               .toList();
     final docs = sortLibraryDocuments(
       filteredDocs,
@@ -520,35 +539,47 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
             effectiveSelectedCategory != null);
 
     final nowLocal = DateTime.now();
-    final studySettings = studyRepo.loadSettingsSync();
-    final sessions = studyRepo.loadSessionsSync();
-    final segments = studyRepo.loadSegmentsSync();
-    final today = aggregateDay(
-      localDay: nowLocal,
-      segments: segments,
-      sessions: sessions,
-      fa: fa,
-    );
-    final jalaliNow = Jalali.fromDateTime(nowLocal);
-    final completedDates = progressRepo
-        .loadAllSync()
-        .values
-        .where(
-          (p) =>
-              p.status == ReadingStatus.completed && p.completedAtUtc != null,
-        )
-        .map((p) => p.completedAtUtc!)
-        .toList(growable: false);
-    final month = aggregateMonth(
-      year: fa ? jalaliNow.year : nowLocal.year,
-      month: fa ? jalaliNow.month : nowLocal.month,
-      isSolar: fa,
-      todayLocal: nowLocal,
-      segments: segments,
-      completedDatesUtc: completedDates,
-    );
+    final studyCacheKey =
+        '${toLocalDateKey(nowLocal)}|$fa|${studyRev ?? 0}|${progressRev ?? 0}';
+    if (_cachedStudyKey != studyCacheKey ||
+        _cachedStudySettings == null ||
+        _cachedToday == null ||
+        _cachedMonth == null) {
+      final sessions = studyRepo.loadSessionsSync();
+      final segments = studyRepo.loadSegmentsSync();
+      final jalaliNow = Jalali.fromDateTime(nowLocal);
+      final completedDates = progressRepo
+          .loadAllSync()
+          .values
+          .where(
+            (p) =>
+                p.status == ReadingStatus.completed && p.completedAtUtc != null,
+          )
+          .map((p) => p.completedAtUtc!)
+          .toList(growable: false);
+      _cachedStudyKey = studyCacheKey;
+      _cachedStudySettings = studyRepo.loadSettingsSync();
+      _cachedToday = aggregateDay(
+        localDay: nowLocal,
+        segments: segments,
+        sessions: sessions,
+        fa: fa,
+      );
+      _cachedMonth = aggregateMonth(
+        year: fa ? jalaliNow.year : nowLocal.year,
+        month: fa ? jalaliNow.month : nowLocal.month,
+        isSolar: fa,
+        todayLocal: nowLocal,
+        segments: segments,
+        completedDatesUtc: completedDates,
+      );
+    }
+    final studySettings = _cachedStudySettings!;
+    final today = _cachedToday!;
+    final month = _cachedMonth!;
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(24, 18, 24, 32),
@@ -682,7 +713,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab> {
                       Expanded(
                         child: TextField(
                           controller: _searchController,
-                          onChanged: (v) => setState(() => _query = v),
+                          onChanged: _onSearchChanged,
                           decoration: InputDecoration(
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(

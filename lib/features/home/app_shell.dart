@@ -437,6 +437,7 @@ class _AppShellState extends ConsumerState<AppShell>
         if (isWide) {
           return Scaffold(
             key: _scaffoldKey,
+            resizeToAvoidBottomInset: _index == 3,
             drawer: drawer,
             body: Row(
               children: [
@@ -450,6 +451,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
         return Scaffold(
           key: _scaffoldKey,
+          resizeToAvoidBottomInset: _index == 3,
           drawer: drawer,
           body: body,
           bottomNavigationBar: DecoratedBox(
