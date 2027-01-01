@@ -43,6 +43,8 @@ class _SummarySheetState extends State<_SummarySheet> {
     switch (error.code) {
       case 'rate_limited':
         return strings['summary_rate_limited'];
+      case 'insufficient_balance':
+        return strings['summary_insufficient_balance'];
       case 'text_too_short':
         return strings['summary_too_short'];
       case 'network':
@@ -135,15 +137,11 @@ class _SummarySheetState extends State<_SummarySheet> {
                             size: 44,
                           ),
                           const SizedBox(height: 12),
-                          Text(
-                            message,
-                            style: theme.textTheme.bodyLarge,
-                          ),
+                          Text(message, style: theme.textTheme.bodyLarge),
                           const SizedBox(height: 20),
                           FilledButton.icon(
-                            onPressed: () => setState(
-                              () => _future = widget.summarize(),
-                            ),
+                            onPressed: () =>
+                                setState(() => _future = widget.summarize()),
                             icon: const Icon(Icons.refresh_rounded),
                             label: Text(strings['retry']),
                           ),
@@ -185,13 +183,11 @@ class _SummarySheetState extends State<_SummarySheet> {
                                 );
                                 if (!context.mounted) return;
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(strings['saved']),
-                                  ),
+                                  SnackBar(content: Text(strings['saved'])),
                                 );
                               },
                               icon: const Icon(Icons.copy_rounded),
-                              label: Text(strings['ok']),
+                              label: Text(strings['copy']),
                             ),
                           ],
                         ),

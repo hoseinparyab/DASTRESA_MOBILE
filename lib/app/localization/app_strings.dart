@@ -265,7 +265,10 @@ const Map<String, String> _faStrings = {
   'summary_empty': 'متنی برای خلاصه کردن وجود ندارد.',
   'summary_rate_limited':
       'سهمیه رایگان امروز تمام شده است. فردا دوباره تلاش کنید.',
+  'summary_insufficient_balance':
+      'اعتبار سرویس خلاصه‌سازی به پایان رسیده است. کلید API جمینای شخصی خود را در تنظیمات ثبت کنید یا بعداً دوباره تلاش کنید.',
   'summary_too_short': 'متن برای خلاصه کردن کوتاه است.',
+  'copy': 'کپی',
   'summary_failed': 'خلاصه کردن انجام نشد. دوباره تلاش کنید.',
   'summary_network': 'اتصال به سرویس خلاصه برقرار نشد.',
   'summary_disclaimer':
@@ -672,7 +675,10 @@ const Map<String, String> _enStrings = {
   'summary_empty': 'There is no text to summarize.',
   'summary_rate_limited':
       'The free daily quota is used up. Please try tomorrow.',
+  'summary_insufficient_balance':
+      'The summary service balance is depleted. Add your personal Gemini API key in Settings or try again later.',
   'summary_too_short': 'The text is too short to summarize.',
+  'copy': 'Copy',
   'summary_failed': 'Summarization failed. Please try again.',
   'summary_network': 'Could not reach the summary service.',
   'summary_disclaimer':
