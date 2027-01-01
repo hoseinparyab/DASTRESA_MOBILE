@@ -24,6 +24,7 @@ class FocusSessionBar extends StatelessWidget {
     required this.onPauseResume,
     required this.onEndFocus,
     required this.onConfirmContinue,
+    this.dndSilenced = false,
   });
 
   final StudyTrackerSnapshot snapshot;
@@ -32,6 +33,7 @@ class FocusSessionBar extends StatelessWidget {
   final VoidCallback onPauseResume;
   final VoidCallback onEndFocus;
   final VoidCallback onConfirmContinue;
+  final bool dndSilenced;
 
   @override
   Widget build(BuildContext context) {
@@ -87,6 +89,19 @@ class FocusSessionBar extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.timer_outlined, size: 18, color: palette.accent),
+            if (dndSilenced) ...[
+              const SizedBox(width: 4),
+              Tooltip(
+                message: fa
+                    ? 'اعلان‌ها در طول تمرکز بی‌صدا هستند'
+                    : 'Notifications silenced during focus',
+                child: Icon(
+                  Icons.notifications_off_outlined,
+                  size: 16,
+                  color: palette.accent,
+                ),
+              ),
+            ],
             const SizedBox(width: 6),
             Text(
               '$elapsed$goalText',

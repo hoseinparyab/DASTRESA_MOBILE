@@ -20,6 +20,7 @@ import '../../core/contracts/speech_engine.dart';
 import '../../core/contracts/summary_provider.dart';
 import '../../core/contracts/word_meaning_provider.dart';
 import '../../core/models/app_settings.dart';
+import '../../core/platform/focus_dnd_service.dart';
 import '../../core/security/pdf_file_guard.dart';
 import '../../core/settings/accessibility_resolver.dart';
 import '../../core/utils/hash_utils.dart';
@@ -102,6 +103,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       GlobalKey<AdaptiveReaderViewState>();
   final ReadingSessionController _sessionController =
       ReadingSessionController();
+  final FocusDndService _focusDnd = FocusDndService();
+  bool _dndSilenced = false;
+  bool _waitingForDndPermission = false;
   final PdfImageCacheBudget _pdfImageBudget = PdfImageCacheBudget(
     maximumBytes: 40 * 1024 * 1024,
   );
@@ -1339,6 +1343,78 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _openDocument();
   }
 
+  Future<void> _syncFocusDnd(bool enable) async {
+    if (enable) {
+      final applied = await _focusDnd.setEnabled(true);
+      if (mounted && _dndSilenced != applied) {
+        setState(() => _dndSilenced = applied);
+      }
+    } else {
+      await _focusDnd.restoreIfActive();
+      if (mounted && _dndSilenced) {
+        setState(() => _dndSilenced = false);
+      }
+    }
+  }
+
+  Future<void> _startFocusSessionWithDnd(String docId, bool fa) async {
+    await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
+    final granted = await _focusDnd.isAccessGranted();
+    if (granted) {
+      await _syncFocusDnd(true);
+      if (mounted) {
+        _showMessage(
+          fa
+              ? 'جلسه تمرکز شروع شد و اعلان‌ها بی‌صدا شدند.'
+              : 'Focus session started and notifications silenced.',
+          essential: true,
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    if (_focusDnd.isSupported) {
+      final openSettings = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(
+            fa ? 'خاموش‌کردن اعلان‌ها در تمرکز' : 'Silence notifications',
+          ),
+          content: Text(
+            fa
+                ? 'برای اینکه در طول جلسه تمرکز حواستان پرت نشود، دسترسی «مزاحم نشوید» (Do Not Disturb) را فعال کنید. اعلان‌ها بلافاصله پس از پایان یا توقف مطالعه به حالت قبل برمی‌گردند و دسترسا هیچ اعلانی را نمی‌خواند.'
+                : 'Enable Do Not Disturb access to silence notifications during Focus sessions. Your previous setting is restored automatically when Focus pauses or ends.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(fa ? 'فعلاً بدون بی‌صدا' : 'Continue without DND'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(fa ? 'فعال‌سازی مزاحم نشوید' : 'Enable DND access'),
+            ),
+          ],
+        ),
+      );
+      if (openSettings == true && mounted) {
+        _waitingForDndPermission = true;
+        await _focusDnd.openAccessSettings();
+        return;
+      }
+    }
+
+    if (mounted) {
+      _showMessage(
+        fa
+            ? 'جلسه تمرکز ۲۵ دقیقه‌ای شروع شد.'
+            : '25-minute focus session started.',
+        essential: true,
+      );
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -1347,11 +1423,35 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           unawaited(_studyTracker.resume());
         }
       }
+      if (_waitingForDndPermission) {
+        _waitingForDndPermission = false;
+        unawaited(() async {
+          if (await _focusDnd.isAccessGranted() &&
+              _studySnapshot.isFocusActive &&
+              !_studySnapshot.isPaused) {
+            await _syncFocusDnd(true);
+            if (mounted) {
+              final fa =
+                  ref.read(settingsControllerProvider).language ==
+                  AppLanguage.fa;
+              _showMessage(
+                fa
+                    ? 'اعلان‌ها برای جلسه تمرکز بی‌صدا شدند.'
+                    : 'Notifications silenced for this focus session.',
+                essential: true,
+              );
+            }
+          }
+        }());
+      } else if (_studySnapshot.isFocusActive && !_studySnapshot.isPaused) {
+        unawaited(_syncFocusDnd(true));
+      }
     } else if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       unawaited(_studyTracker.pause());
+      unawaited(_syncFocusDnd(false));
     }
   }
 
@@ -1688,6 +1788,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _rulerFraction.dispose();
     _speechSubscription?.cancel();
     _studySubscription?.cancel();
+    unawaited(_focusDnd.restoreIfActive());
     unawaited(_studyTracker.finish());
     _pdfController.removeListener(_handleViewerPageChanged);
     _pdfImageBudget.dispose();
@@ -2519,8 +2620,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  void _showMessage(String message) {
+  void _showMessage(String message, {bool essential = false}) {
     if (!mounted) return;
+    if (!essential &&
+        _studySnapshot.isFocusActive &&
+        !_studySnapshot.isPaused) {
+      return;
+    }
+    if (!essential && _studySnapshot.isFocusActive && !_studySnapshot.isPaused) {
+      return;
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -2903,9 +3012,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         final docId = _activeDocId;
         if (_studySnapshot.isFocusActive) {
           await _studyTracker.endFocus(continueRegular: true);
+          await _syncFocusDnd(false);
           if (mounted) {
             _showMessage(
-              fa ? 'جلسه تمرکز پایان یافت.' : 'Focus session ended.',
+              fa
+                  ? 'جلسه تمرکز پایان یافت و اعلان‌ها به حالت قبل برگشت.'
+                  : 'Focus session ended and notifications restored.',
+              essential: true,
             );
           }
         } else {
@@ -2919,18 +3032,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                 fa
                     ? 'ثبت زمان مطالعه غیرفعال است؛ از بخش آمار مطالعه آن را فعال کنید.'
                     : 'Study tracking is paused. Enable it in Study Analytics first.',
+                essential: true,
               );
             }
             return;
           }
-          await _studyTracker.startFocus(documentId: docId, goalMinutes: 25);
-          if (mounted) {
-            _showMessage(
-              fa
-                  ? 'جلسه تمرکز ۲۵ دقیقه‌ای شروع شد.'
-                  : '25-minute focus session started.',
-            );
-          }
+          await _startFocusSessionWithDnd(docId, fa);
         }
         return;
       case _ReaderMenuAction.bookProfile:
@@ -3517,23 +3624,33 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         snapshot: _studySnapshot,
                         palette: palette,
                         fa: fa,
+                        dndSilenced: _dndSilenced,
                         onPauseResume: () {
                           if (_studySnapshot.isPaused) {
                             unawaited(_studyTracker.resume());
+                            unawaited(_syncFocusDnd(true));
                           } else {
                             unawaited(_studyTracker.pause());
+                            unawaited(_syncFocusDnd(false));
                           }
                         },
-                        onEndFocus: () => unawaited(
-                          _studyTracker.endFocus(continueRegular: true),
-                        ),
-                        onConfirmContinue: () =>
-                            unawaited(_studyTracker.confirmStillReading()),
+                        onEndFocus: () {
+                          unawaited(
+                            _studyTracker.endFocus(continueRegular: true),
+                          );
+                          unawaited(_syncFocusDnd(false));
+                        },
+                        onConfirmContinue: () {
+                          unawaited(_studyTracker.confirmStillReading());
+                          if (_studySnapshot.isFocusActive) {
+                            unawaited(_syncFocusDnd(true));
+                          }
+                        },
                       ),
                     ),
                   ),
                 ),
-              if (_showBreakBanner)
+              if (_showBreakBanner && !_studySnapshot.isFocusActive)
                 Positioned(
                   top: 12,
                   left: 16,

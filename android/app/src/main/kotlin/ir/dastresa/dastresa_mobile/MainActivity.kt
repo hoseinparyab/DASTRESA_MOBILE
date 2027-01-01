@@ -1,7 +1,9 @@
 package ir.dastresa.dastresa_mobile
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,6 +26,7 @@ class MainActivity : AudioServiceActivity() {
         private const val LAUNCHER_CHANNEL = "ir.dastresa.dastresa_mobile/launcher"
         private const val SECURITY_CHANNEL = "ir.dastresa.dastresa_mobile/security"
         private const val STORAGE_CHANNEL = "ir.dastresa.dastresa_mobile/storage"
+        private const val FOCUS_DND_CHANNEL = "ir.dastresa.dastresa_mobile/focus_dnd"
         private const val LAUNCHER_ALIAS = "ir.dastresa.dastresa_mobile.LauncherAlias"
         private const val REQUEST_CODE_READ_STORAGE = 4107
         private const val MAX_DEVICE_PDFS = 500
@@ -32,8 +35,65 @@ class MainActivity : AudioServiceActivity() {
 
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private var pendingStorageResult: MethodChannel.Result? = null
+    private var savedInterruptionFilter: Int? = null
+    private var focusDndActive: Boolean = false
+
+    private fun notificationManager(): NotificationManager? =
+        getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
+    private fun isNotificationPolicyGranted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return notificationManager()?.isNotificationPolicyAccessGranted == true
+    }
+
+    private fun openNotificationPolicySettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun setFocusDndEnabled(enabled: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        val nm = notificationManager() ?: return false
+        if (!nm.isNotificationPolicyAccessGranted) {
+            if (!enabled) {
+                savedInterruptionFilter = null
+                focusDndActive = false
+            }
+            return false
+        }
+        return try {
+            if (enabled) {
+                if (!focusDndActive) {
+                    savedInterruptionFilter = nm.currentInterruptionFilter
+                }
+                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
+                focusDndActive = true
+                true
+            } else {
+                if (focusDndActive) {
+                    val restore = savedInterruptionFilter
+                        ?: NotificationManager.INTERRUPTION_FILTER_ALL
+                    nm.setInterruptionFilter(restore)
+                }
+                savedInterruptionFilter = null
+                focusDndActive = false
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     override fun onDestroy() {
+        setFocusDndEnabled(false)
         scanExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -316,6 +376,27 @@ class MainActivity : AudioServiceActivity() {
                                 result.success(pdfs)
                             }
                         }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FOCUS_DND_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isAccessGranted" -> {
+                        result.success(isNotificationPolicyGranted())
+                    }
+                    "openAccessSettings" -> {
+                        result.success(openNotificationPolicySettings())
+                    }
+                    "setFocusDndEnabled" -> {
+                        val rawEnabled = call.argument<Any?>("enabled")
+                        if (rawEnabled !is Boolean) {
+                            result.error("INVALID_ARG", "Expected boolean 'enabled'", null)
+                            return@setMethodCallHandler
+                        }
+                        result.success(setFocusDndEnabled(rawEnabled))
                     }
                     else -> result.notImplemented()
                 }
