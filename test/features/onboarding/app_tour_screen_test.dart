@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-    'AppTourScreen navigates through all 6 slides and marks tour complete',
+    'AppTourScreen navigates through all 10 slides and marks tour complete',
     (tester) async {
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(800, 1000);
@@ -47,15 +47,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('خوش آمدید به دسترسا'), findsOneWidget);
-      expect(find.text('۱ از ۶'), findsOneWidget);
+      expect(find.text('۱ از ۱۰'), findsOneWidget);
 
-      for (var i = 0; i < 5; i++) {
+      for (var i = 0; i < 9; i++) {
         await tester.tap(find.byKey(const ValueKey('app_tour_next')));
         await tester.pumpAndSettle();
       }
 
-      expect(find.text('۶ از ۶'), findsOneWidget);
-      expect(find.text('حریم خصوصی و شروع آرام'), findsOneWidget);
+      expect(find.text('۱۰ از ۱۰'), findsOneWidget);
+      expect(find.text('پروفایل‌های دسترس‌پذیری و شروع آرام'), findsOneWidget);
       expect(find.text('شروع استفاده'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('app_tour_next')));
