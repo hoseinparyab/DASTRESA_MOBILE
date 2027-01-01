@@ -2524,7 +2524,36 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         await _togglePaperMode();
         return;
       case _ReaderMenuAction.ruler:
-        await controller.toggleRuler();
+        final docId = _documentId ?? sha256Hex(widget.path);
+        final bookRepo = ref.read(bookProfileRepositoryProvider);
+        final bookProfile = bookRepo.loadSync(docId);
+        final globalSettings = ref.read(settingsControllerProvider);
+        final currentEffective =
+            bookProfile?.showReadingRuler ?? globalSettings.showReadingRuler;
+        final nextRuler = !currentEffective;
+        if (bookProfile?.showReadingRuler != null) {
+          await bookRepo.save(
+            bookProfile!.copyWith(
+              showReadingRuler: nextRuler,
+              updatedAtUtc: DateTime.now().toUtc(),
+            ),
+          );
+        } else {
+          await controller.patch(
+            (s) => s.copyWith(showReadingRuler: nextRuler),
+            recordUndo: true,
+          );
+        }
+        if (mounted) {
+          final fa = globalSettings.language == AppLanguage.fa;
+          _showMessage(
+            nextRuler
+                ? (fa
+                      ? 'خط‌کش مطالعه روشن شد؛ با دستگیره یا فلش‌ها جابه‌جا کنید.'
+                      : 'Reading ruler on. Drag the handle or use arrows.')
+                : (fa ? 'خط‌کش مطالعه خاموش شد.' : 'Reading ruler turned off.'),
+          );
+        }
         return;
       case _ReaderMenuAction.invert:
         await controller.toggleInvertPdf();
@@ -2858,145 +2887,136 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                     PopupMenuButton<_ReaderMenuAction>(
                       tooltip: strings['reader_menu'],
                       icon: const Icon(Icons.more_vert_rounded),
+                      position: PopupMenuPosition.under,
                       onSelected: _handleMenu,
-                      itemBuilder: (context) => [
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.regionOcr,
-                          child: Text(
-                            fa
-                                ? 'استخراج متن از این بخش'
-                                : 'Extract text from this area',
+                      itemBuilder: (context) {
+                        final scheme = Theme.of(context).colorScheme;
+                        PopupMenuItem<_ReaderMenuAction> item(
+                          _ReaderMenuAction value,
+                          IconData icon,
+                          String label, {
+                          bool selected = false,
+                        }) => PopupMenuItem(
+                          value: value,
+                          height: 42,
+                          child: Row(
+                            children: [
+                              Icon(
+                                icon,
+                                size: 20,
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: selected ? scheme.primary : null,
+                                  ),
+                                ),
+                              ),
+                              if (selected)
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                            ],
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.regionQuotes,
-                          child: Text(
-                            fa ? 'نقل‌قول‌های ذخیره‌شده' : 'Saved quotes',
+                        );
+
+                        return [
+                          item(
+                            _ReaderMenuAction.toc,
+                            Icons.toc_rounded,
+                            fa ? 'فهرست مطالب' : 'Contents',
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.toc,
-                          child: ListTile(
-                            leading: const Icon(Icons.toc_rounded),
-                            title: Text(strings['reader_toc']),
+                          item(
+                            _ReaderMenuAction.jump,
+                            Icons.pin_outlined,
+                            fa ? 'پرش به صفحه' : 'Go to page',
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.jump,
-                          child: ListTile(
-                            leading: const Icon(Icons.pin_rounded),
-                            title: Text(strings['reader_jump']),
+                          item(
+                            _ReaderMenuAction.bookmark,
+                            Icons.bookmark_add_outlined,
+                            fa ? 'نشان‌گذاری صفحه' : 'Bookmark page',
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.bookmark,
-                          child: ListTile(
-                            leading: const Icon(Icons.bookmark_add_outlined),
-                            title: Text(strings['adaptive_bookmark_add']),
+                          item(
+                            _ReaderMenuAction.annotations,
+                            Icons.bookmarks_outlined,
+                            fa ? 'نشان‌ها و یادداشت‌ها' : 'Notes & bookmarks',
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.annotations,
-                          child: ListTile(
-                            leading: const Icon(
-                              Icons.format_list_bulleted_rounded,
+                          if (_pageKinds[_page] != PageTextKind.text)
+                            item(
+                              _ReaderMenuAction.regionOcr,
+                              Icons.document_scanner_outlined,
+                              fa ? 'استخراج متن (OCR)' : 'Extract text (OCR)',
                             ),
-                            title: Text(strings['adaptive_annotations']),
+                          item(
+                            _ReaderMenuAction.regionQuotes,
+                            Icons.format_quote_rounded,
+                            fa ? 'نقل‌قول‌ها' : 'Saved quotes',
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.highlight,
-                          child: ListTile(
-                            leading: const Icon(Icons.format_quote_rounded),
-                            title: Text(strings['highlight_create']),
-                          ),
-                        ),
-                        CheckedPopupMenuItem(
-                          value: _ReaderMenuAction.paperMode,
-                          checked: settings.paperMode,
-                          child: Text(strings['paper_mode']),
-                        ),
-                        CheckedPopupMenuItem(
-                          value: _ReaderMenuAction.ruler,
-                          checked: settings.showReadingRuler,
-                          child: Text(strings['reader_ruler']),
-                        ),
-                        CheckedPopupMenuItem(
-                          value: _ReaderMenuAction.invert,
-                          checked: settings.invertPdf,
-                          child: Text(strings['reader_invert']),
-                        ),
-                        CheckedPopupMenuItem(
-                          value: _ReaderMenuAction.contrast,
-                          checked: settings.highContrastPdf,
-                          child: Text(strings['reader_high_contrast']),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.fitWidth,
-                          child: ListTile(
-                            leading: const Icon(Icons.fit_screen_rounded),
-                            title: Text(strings['pdf_fit_width']),
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.resetView,
-                          child: ListTile(
-                            leading: const Icon(Icons.visibility_rounded),
-                            title: Text(strings['pdf_reset_view']),
-                          ),
-                        ),
-                        const PopupMenuDivider(),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.summarize,
-                          child: ListTile(
-                            leading: const Icon(Icons.summarize_rounded),
-                            title: Text(strings['reader_summary']),
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.summarizeRest,
-                          child: ListTile(
-                            leading: const Icon(Icons.notes_rounded),
-                            title: Text(strings['reader_summary_document']),
-                          ),
-                        ),
-                        const PopupMenuDivider(),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.focusSession,
-                          child: ListTile(
-                            leading: Icon(
-                              _studySnapshot.isFocusActive
-                                  ? Icons.timer_off_outlined
-                                  : Icons.timer_outlined,
+                          const PopupMenuDivider(height: 8),
+                          if (!_reflow)
+                            item(
+                              _ReaderMenuAction.fitWidth,
+                              Icons.fit_screen_rounded,
+                              fa ? 'عرض صفحه' : 'Fit width',
                             ),
-                            title: Text(
-                              _studySnapshot.isFocusActive
-                                  ? (fa
-                                        ? 'پایان جلسه تمرکز'
-                                        : 'End focus session')
-                                  : (fa
-                                        ? 'شروع جلسه تمرکز (۲۵ دقیقه)'
-                                        : 'Start focus session (25 min)'),
-                            ),
+                          item(
+                            _ReaderMenuAction.paperMode,
+                            Icons.article_outlined,
+                            fa ? 'نمای کاغذی' : 'Paper mode',
+                            selected: settings.paperMode,
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.bookProfile,
-                          child: ListTile(
-                            leading: const Icon(Icons.menu_book_outlined),
-                            title: Text(
-                              fa ? 'تنظیمات این کتاب' : 'Book reading profile',
-                            ),
+                          item(
+                            _ReaderMenuAction.ruler,
+                            Icons.horizontal_rule_rounded,
+                            fa ? 'خط‌کش مطالعه' : 'Reading ruler',
+                            selected: settings.showReadingRuler,
                           ),
-                        ),
-                        PopupMenuItem(
-                          value: _ReaderMenuAction.focusMode,
-                          child: ListTile(
-                            leading: const Icon(Icons.fullscreen_rounded),
-                            title: Text(strings['reader_fullscreen']),
+                          item(
+                            _ReaderMenuAction.contrast,
+                            Icons.contrast_rounded,
+                            fa ? 'کنتراست بالا' : 'High contrast',
+                            selected: settings.highContrastPdf,
                           ),
-                        ),
-                      ],
+                          item(
+                            _ReaderMenuAction.resetView,
+                            Icons.refresh_rounded,
+                            fa ? 'بازنشانی نما' : 'Reset view',
+                          ),
+                          const PopupMenuDivider(height: 8),
+                          item(
+                            _ReaderMenuAction.summarize,
+                            Icons.summarize_outlined,
+                            fa ? 'خلاصهٔ صفحه' : 'Summarize page',
+                          ),
+                          item(
+                            _ReaderMenuAction.focusSession,
+                            _studySnapshot.isFocusActive
+                                ? Icons.timer_off_outlined
+                                : Icons.timer_outlined,
+                            _studySnapshot.isFocusActive
+                                ? (fa ? 'پایان تمرکز' : 'End focus')
+                                : (fa ? 'جلسه تمرکز' : 'Focus session'),
+                            selected: _studySnapshot.isFocusActive,
+                          ),
+                          item(
+                            _ReaderMenuAction.bookProfile,
+                            Icons.tune_rounded,
+                            fa ? 'تنظیمات این کتاب' : 'Book profile',
+                          ),
+                        ];
+                      },
                     ),
                     IconButton(
                       onPressed: () => _setChromeVisible(false),
@@ -3230,8 +3250,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   fraction: fraction,
                   heightFraction: settings.rulerHeightFraction,
                   dimAmount: settings.rulerDimAmount,
-                  showStepControls:
-                      settings.minTargetDp >= 56 || settings.oneHandedControls,
+                  showStepControls: true,
                   onChanged: (value) => _rulerFraction.value = value,
                   color: palette.isDark ? Colors.black : Colors.black87,
                 ),
@@ -3880,9 +3899,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       )) {
         final layout = pdf.layout;
         final viewWidth = pdf.viewSize.width;
-        final documentWidth = layout.documentSize.width;
-        if (viewWidth <= 0 || documentWidth <= 0) return;
-        final fitWidthZoom = viewWidth / documentWidth;
+        final layouts = layout.pageLayouts;
+        final pageRect =
+            (layouts.isNotEmpty && _page >= 1 && _page <= layouts.length)
+            ? layouts[_page - 1]
+            : null;
+        final targetWidth = pageRect?.width ?? layout.documentSize.width;
+        if (viewWidth <= 0 || targetWidth <= 0) return;
+        final fitWidthZoom = viewWidth / targetWidth;
         final factor =
             zoomFactorOverride ??
             (_reflowOnPdfTypography
@@ -3891,12 +3915,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         final targetZoom = (fitWidthZoom * factor)
             .clamp(pdf.minScale, pdf.maxScale)
             .toDouble();
-        if (targetZoom > 0 && (targetZoom - pdf.currentZoom).abs() > 0.001) {
-          await pdf.setZoom(
-            pdf.centerPosition,
-            targetZoom,
-            duration: effectiveDuration,
-          );
+        final focal = pageRect != null
+            ? Offset(pageRect.center.dx, pdf.centerPosition.dy)
+            : pdf.centerPosition;
+        if (targetZoom > 0 &&
+            ((targetZoom - pdf.currentZoom).abs() > 0.001 ||
+                (focal.dx - pdf.centerPosition.dx).abs() > 1.0)) {
+          await pdf.setZoom(focal, targetZoom, duration: effectiveDuration);
         }
       }
       if (jumpToPage != null) {
@@ -3914,14 +3939,38 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _applyPdfFitWidth() async {
-    setState(() => _pdfVisualZoomFactor = 1.0);
+    final settings = ref.read(settingsControllerProvider);
+    final fa = settings.language == AppLanguage.fa;
+    if (_reflow) {
+      _showMessage(
+        fa
+            ? 'در حالت متن تطبیقی، عرض صفحه از قبل تنظیم شده است.'
+            : 'Width is already fit in Adaptive Reading Mode.',
+      );
+      return;
+    }
+    setState(() {
+      _pdfVisualZoomFactor = 1.0;
+      if (settings.paperMode && !_paperFreeZoom) {
+        _paperFreeZoom = true;
+      }
+    });
     if (!_reflowOnPdfTypography) {
       const fitWidthScale = 24 / 18;
       await ref
           .read(settingsControllerProvider.notifier)
           .setReaderTypography(fontScale: fitWidthScale);
     }
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
     await _applyPdfZoom(zoomFactorOverride: 1.0);
+    if (mounted) {
+      _showMessage(
+        fa
+            ? 'صفحه به عرض نمایشگر تنظیم شد.'
+            : 'Adjusted page to fit screen width.',
+      );
+    }
   }
 
   Future<void> _resetPdfToNormalView() async {
@@ -4098,15 +4147,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   void _activateReflowFromPdfTypography() {
     if (!_reflowOnPdfTypography || _reflow || _loading) return;
     _setReaderReflow(true);
-  }
-
-  void _stepPdfFontScale(double delta) {
-    final current = ref.read(settingsControllerProvider).fontScale;
-    final next = (current + delta).clamp(0.65, 3.0).toDouble();
-    // The reader's type controls always reflow. Visual zoom has its own
-    // controls, even if the settings sheet previously selected zoom mode.
-    _reflowOnPdfTypography = true;
-    _onPdfFontScaleChanged(next);
   }
 
   void _onPdfFontScaleChanged(double value) {
@@ -4501,316 +4541,281 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           color: palette.surface,
           border: Border(top: BorderSide(color: palette.divider)),
         ),
-        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        child: Center(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_speech.isBusy)
-                  _buildAudioStrip(settings, palette, strings, fa),
-                Row(
-                  children: [
-                    IconButton.filledTonal(
-                      key: const ValueKey('reader_prev_page'),
-                      style: IconButton.styleFrom(minimumSize: targetSize),
-                      onPressed: canGoPrev ? () => _stepReaderPage(-1) : null,
-                      tooltip: strings['reader_prev'],
-                      icon: const Icon(Icons.navigate_before_rounded, size: 28),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Center(
-                        child: ActionChip(
-                          avatar: const Icon(Icons.menu_book_rounded, size: 18),
-                          label: Text(
-                            pageLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              color: palette.text,
-                              fontWeight: FontWeight.w600,
-                            ),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+        child: SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_speech.isBusy)
+                _buildAudioStrip(settings, palette, strings, fa),
+              Row(
+                children: [
+                  IconButton.filledTonal(
+                    key: const ValueKey('reader_prev_page'),
+                    style: IconButton.styleFrom(minimumSize: targetSize),
+                    onPressed: canGoPrev ? () => _stepReaderPage(-1) : null,
+                    tooltip: strings['reader_prev'],
+                    icon: const Icon(Icons.navigate_before_rounded, size: 28),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Center(
+                      child: ActionChip(
+                        avatar: const Icon(Icons.menu_book_rounded, size: 18),
+                        label: Text(
+                          pageLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            color: palette.text,
+                            fontWeight: FontWeight.w600,
                           ),
-                          onPressed: _askJump,
                         ),
+                        onPressed: _askJump,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    IconButton.filledTonal(
-                      key: const ValueKey('reader_next_page'),
-                      style: IconButton.styleFrom(minimumSize: targetSize),
-                      onPressed: canGoNext ? () => _stepReaderPage(1) : null,
-                      tooltip: strings['reader_next'],
-                      icon: const Icon(Icons.navigate_next_rounded, size: 28),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filledTonal(
+                    key: const ValueKey('reader_next_page'),
+                    style: IconButton.styleFrom(minimumSize: targetSize),
+                    onPressed: canGoNext ? () => _stepReaderPage(1) : null,
+                    tooltip: strings['reader_next'],
+                    icon: const Icon(Icons.navigate_next_rounded, size: 28),
+                  ),
+                ],
+              ),
+              if (settings.paperMode &&
+                  !_reflow &&
+                  (_paperFreeZoom || _pdfVisualZoomFactor > 1.05)) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(_stepFixedPdfViewport(-0.7)),
+                      icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                      label: Text(strings['paper_mode_viewport_prev']),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => unawaited(_stepFixedPdfViewport(0.7)),
+                      icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                      label: Text(strings['paper_mode_viewport_next']),
                     ),
                   ],
                 ),
-                if (settings.paperMode &&
-                    !_reflow &&
-                    (_paperFreeZoom || _pdfVisualZoomFactor > 1.05)) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () => unawaited(_stepFixedPdfViewport(-0.7)),
-                        icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                        label: Text(strings['paper_mode_viewport_prev']),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => unawaited(_stepFixedPdfViewport(0.7)),
-                        icon: const Icon(
-                          Icons.arrow_downward_rounded,
-                          size: 18,
+              ],
+              SizedBox(height: math.max(6.0, controlGap)),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final controls = <Widget>[
+                    SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        padding: WidgetStateProperty.all(
+                          const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        label: Text(strings['paper_mode_viewport_next']),
                       ),
-                    ],
-                  ),
-                ],
-                SizedBox(height: math.max(8.0, controlGap)),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      SegmentedButton<bool>(
-                        showSelectedIcon: false,
-                        segments: [
-                          ButtonSegment<bool>(
-                            value: false,
-                            label: Text(strings['reader_original']),
-                            icon: const Icon(
-                              Icons.picture_as_pdf_outlined,
-                              size: 18,
-                            ),
+                      segments: [
+                        ButtonSegment<bool>(
+                          value: false,
+                          label: Text(strings['reader_original']),
+                          icon: const Icon(
+                            Icons.picture_as_pdf_outlined,
+                            size: 16,
                           ),
-                          ButtonSegment<bool>(
-                            value: true,
-                            label: Text(strings['reader_reflow']),
-                            icon: const Icon(
-                              Icons.format_align_right_rounded,
-                              size: 18,
-                            ),
+                        ),
+                        ButtonSegment<bool>(
+                          value: true,
+                          label: Text(strings['reader_reflow']),
+                          icon: const Icon(
+                            Icons.format_align_right_rounded,
+                            size: 16,
                           ),
-                        ],
-                        selected: {_reflow},
-                        onSelectionChanged: _loading
-                            ? null
-                            : (selection) {
-                                final next = selection.first;
-                                _setReaderReflow(next);
-                              },
-                      ),
-                      const SizedBox(width: 8),
-                      if (_reflow) ...[
-                        IconButton.outlined(
-                          key: const ValueKey('reflow_font_decrease_bottom'),
-                          onPressed: () => ref
-                              .read(settingsControllerProvider.notifier)
-                              .setReaderTypography(
-                                fontScale: (settings.fontScale - 0.12).clamp(
-                                  0.65,
-                                  3.0,
+                        ),
+                      ],
+                      selected: {_reflow},
+                      onSelectionChanged: _loading
+                          ? null
+                          : (selection) => _setReaderReflow(selection.first),
+                    ),
+                    if (constraints.maxWidth >= 520) const Spacer(),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_reflow) ...[
+                          IconButton(
+                            key: const ValueKey('reflow_font_decrease_bottom'),
+                            onPressed: () => ref
+                                .read(settingsControllerProvider.notifier)
+                                .setReaderTypography(
+                                  fontScale: (settings.fontScale - 0.12).clamp(
+                                    0.65,
+                                    3.0,
+                                  ),
                                 ),
+                            tooltip: strings['reader_font_smaller'],
+                            icon: const Icon(Icons.text_decrease_rounded),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text(
+                              fa
+                                  ? toPersianDigits(
+                                      '${(settings.fontScale * 18).round()}',
+                                    )
+                                  : '${(settings.fontScale * 18).round()}',
+                              style: TextStyle(
+                                fontFamily: 'Vazirmatn',
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: palette.accent,
                               ),
-                          tooltip: strings['reader_font_smaller'],
-                          icon: const Icon(Icons.text_decrease_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: palette.background,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: palette.divider),
-                          ),
-                          child: Text(
-                            fa
-                                ? toPersianDigits(
-                                    '${(settings.fontScale * 18).round()}',
-                                  )
-                                : '${(settings.fontScale * 18).round()}',
-                            style: TextStyle(
-                              fontFamily: 'Vazirmatn',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: palette.accent,
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('reflow_font_increase_bottom'),
-                          onPressed: () => ref
-                              .read(settingsControllerProvider.notifier)
-                              .setReaderTypography(
-                                fontScale: (settings.fontScale + 0.12).clamp(
-                                  0.65,
-                                  3.0,
+                          IconButton(
+                            key: const ValueKey('reflow_font_increase_bottom'),
+                            onPressed: () => ref
+                                .read(settingsControllerProvider.notifier)
+                                .setReaderTypography(
+                                  fontScale: (settings.fontScale + 0.12).clamp(
+                                    0.65,
+                                    3.0,
+                                  ),
                                 ),
-                              ),
-                          tooltip: strings['reader_font_larger'],
-                          icon: const Icon(Icons.text_increase_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('reflow_settings_button_bottom'),
-                          onPressed: _openPdfSettingsSheet,
-                          tooltip: strings['adaptive_settings'],
-                          icon: const Icon(Icons.tune_rounded),
-                        ),
-                      ] else ...[
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_font_decrease_bottom'),
-                          onPressed: () => _stepPdfFontScale(-0.15),
-                          tooltip: strings['reader_font_smaller'],
-                          icon: const Icon(Icons.text_decrease_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_font_increase_bottom'),
-                          onPressed: () => _stepPdfFontScale(0.15),
-                          tooltip: strings['reader_font_larger'],
-                          icon: const Icon(Icons.text_increase_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        if (settings.paperMode) ...[
-                          FilterChip(
-                            key: const ValueKey('paper_free_zoom_chip'),
-                            label: Text(
-                              _paperFreeZoom
+                            tooltip: strings['reader_font_larger'],
+                            icon: const Icon(Icons.text_increase_rounded),
+                          ),
+                          IconButton(
+                            key: const ValueKey(
+                              'reflow_settings_button_bottom',
+                            ),
+                            onPressed: _openPdfSettingsSheet,
+                            tooltip: strings['adaptive_settings'],
+                            icon: const Icon(Icons.tune_rounded),
+                          ),
+                        ] else ...[
+                          if (settings.paperMode)
+                            IconButton(
+                              key: const ValueKey('paper_free_zoom_chip'),
+                              isSelected: _paperFreeZoom,
+                              tooltip: _paperFreeZoom
                                   ? strings['paper_mode_fit_page']
                                   : strings['paper_mode_free_zoom'],
+                              onPressed: () => setState(() {
+                                final next = !_paperFreeZoom;
+                                _paperFreeZoom = next;
+                                _sessionController.sync(paperFreeZoom: next);
+                              }),
+                              icon: Icon(
+                                _paperFreeZoom
+                                    ? Icons.pan_tool_rounded
+                                    : Icons.pan_tool_outlined,
+                                color: _paperFreeZoom ? palette.accent : null,
+                              ),
                             ),
-                            selected: _paperFreeZoom,
-                            onSelected: (free) => setState(() {
-                              _paperFreeZoom = free;
-                              _sessionController.sync(paperFreeZoom: free);
-                            }),
+                          IconButton(
+                            key: const ValueKey('pdf_zoom_out_bottom'),
+                            onPressed: () =>
+                                unawaited(_stepPdfVisualZoom(-0.2)),
+                            tooltip: strings['pdf_zoom_out'],
+                            icon: const Icon(Icons.zoom_out_rounded),
                           ),
-                          const SizedBox(width: 6),
+                          IconButton(
+                            key: const ValueKey('pdf_fit_width_bottom'),
+                            onPressed: _applyPdfFitWidth,
+                            tooltip: strings['pdf_fit_width'],
+                            icon: const Icon(Icons.fit_screen_rounded),
+                          ),
+                          IconButton(
+                            key: const ValueKey('pdf_zoom_in_bottom'),
+                            onPressed: () => unawaited(_stepPdfVisualZoom(0.2)),
+                            tooltip: strings['pdf_zoom_in'],
+                            icon: const Icon(Icons.zoom_in_rounded),
+                          ),
+                          IconButton(
+                            onPressed: _togglePdfPageBookmark,
+                            tooltip: strings['adaptive_bookmark_add'],
+                            icon: const Icon(Icons.bookmark_add_outlined),
+                          ),
+                          IconButton(
+                            key: const ValueKey('pdf_settings_button_bottom'),
+                            onPressed: _openPdfSettingsSheet,
+                            tooltip: strings['adaptive_settings'],
+                            icon: const Icon(Icons.tune_rounded),
+                          ),
+                          if (hasVisualFilters ||
+                              (_pdfVisualZoomFactor - 1.0).abs() > 0.05)
+                            IconButton(
+                              key: const ValueKey('pdf_reset_view_bottom'),
+                              onPressed: _resetPdfToNormalView,
+                              tooltip: strings['pdf_reset_view'],
+                              icon: const Icon(Icons.refresh_rounded),
+                            ),
                         ],
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_zoom_out_bottom'),
-                          onPressed: () => unawaited(_stepPdfVisualZoom(-0.2)),
-                          tooltip: strings['pdf_zoom_out'],
-                          icon: const Icon(Icons.zoom_out_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_fit_width_bottom'),
-                          onPressed: _applyPdfFitWidth,
-                          tooltip: strings['pdf_fit_width'],
-                          icon: const Icon(Icons.fit_screen_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_zoom_in_bottom'),
-                          onPressed: () => unawaited(_stepPdfVisualZoom(0.2)),
-                          tooltip: strings['pdf_zoom_in'],
-                          icon: const Icon(Icons.zoom_in_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          onPressed: () => ref
-                              .read(settingsControllerProvider.notifier)
-                              .toggleRuler(),
-                          tooltip: strings['reader_ruler'],
-                          icon: Icon(
-                            settings.showReadingRuler
-                                ? Icons.linear_scale_rounded
-                                : Icons.linear_scale_outlined,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          onPressed: _togglePdfPageBookmark,
-                          tooltip: strings['adaptive_bookmark_add'],
-                          icon: const Icon(Icons.bookmark_add_outlined),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton.outlined(
-                          key: const ValueKey('pdf_settings_button_bottom'),
-                          onPressed: _openPdfSettingsSheet,
-                          tooltip: strings['adaptive_settings'],
-                          icon: const Icon(Icons.tune_rounded),
-                        ),
-                        if (hasVisualFilters ||
-                            (_pdfVisualZoomFactor - 1.0).abs() > 0.05) ...[
-                          const SizedBox(width: 4),
-                          IconButton.outlined(
-                            key: const ValueKey('pdf_reset_view_bottom'),
-                            onPressed: _resetPdfToNormalView,
-                            tooltip: strings['pdf_reset_view'],
-                            icon: const Icon(Icons.visibility_rounded),
+                        if (AppConfig.ttsEnabledInBeta) ...[
+                          if (_speech.isPlaying)
+                            IconButton.filledTonal(
+                              onPressed: _togglePause,
+                              tooltip: _speech.isPaused
+                                  ? strings['reader_tts_resume']
+                                  : strings['reader_tts_pause'],
+                              icon: Icon(
+                                _speech.isPaused
+                                    ? Icons.play_arrow_rounded
+                                    : Icons.pause_rounded,
+                              ),
+                            ),
+                          IconButton.filledTonal(
+                            onPressed: _toggleSpeech,
+                            tooltip: _speech.isPreparing
+                                ? strings['reader_tts_preparing']
+                                : _speech.isBusy
+                                ? strings['reader_tts_stop']
+                                : strings['reader_tts_play'],
+                            icon: _speech.isPreparing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                    ),
+                                  )
+                                : Icon(
+                                    _speech.isBusy
+                                        ? Icons.stop_rounded
+                                        : Icons.record_voice_over_rounded,
+                                  ),
                           ),
                         ],
                       ],
-                      const SizedBox(width: 8),
-                      if (_speech.isPlaying) ...[
-                        IconButton.filledTonal(
-                          onPressed: _togglePause,
-                          tooltip: _speech.isPaused
-                              ? strings['reader_tts_resume']
-                              : strings['reader_tts_pause'],
-                          icon: Icon(
-                            _speech.isPaused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
+                    ),
+                  ];
+
+                  if (constraints.maxWidth >= 520) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: controls,
+                    );
+                  }
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        controls.first,
+                        const SizedBox(width: 8),
+                        controls.last,
                       ],
-                      FilledButton.tonalIcon(
-                        onPressed: _toggleSpeech,
-                        style: AppConfig.ttsEnabledInBeta
-                            ? null
-                            : FilledButton.styleFrom(
-                                foregroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                        icon: _speech.isPreparing
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                ),
-                              )
-                            : Icon(
-                                !AppConfig.ttsEnabledInBeta
-                                    ? Icons.voice_over_off_outlined
-                                    : _speech.isBusy
-                                    ? Icons.stop_rounded
-                                    : Icons.record_voice_over_rounded,
-                              ),
-                        label: Text(
-                          !AppConfig.ttsEnabledInBeta
-                              ? (fa
-                                    ? '${strings['reader_tts_play']} (بتا)'
-                                    : '${strings['reader_tts_play']} (Beta)')
-                              : _speech.isPreparing
-                              ? strings['reader_tts_preparing']
-                              : _speech.isBusy
-                              ? strings['reader_tts_stop']
-                              : strings['reader_tts_play'],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         ),
       ),
