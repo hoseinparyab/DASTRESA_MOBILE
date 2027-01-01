@@ -1490,14 +1490,171 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
+  String get _activeDocId => _documentId ?? sha256Hex(widget.path);
+
+  BookReadingProfile? get _activeBookProfile {
+    final profile = ref
+        .read(bookProfileRepositoryProvider)
+        .loadSync(_activeDocId);
+    return (profile != null && profile.hasOverrides) ? profile : null;
+  }
+
+  AppSettings _effectiveReaderSettings() {
+    final raw = ref.read(settingsControllerProvider);
+    final profile = _activeBookProfile;
+    return profile != null ? profile.applyTo(raw) : raw;
+  }
+
+  Future<void> _saveBookOverride(
+    BookReadingProfile Function(BookReadingProfile current) updater,
+  ) async {
+    final repo = ref.read(bookProfileRepositoryProvider);
+    final docId = _activeDocId;
+    final current =
+        repo.loadSync(docId) ??
+        BookReadingProfile(
+          documentId: docId,
+          updatedAtUtc: DateTime.now().toUtc(),
+        );
+    final next = updater(current)
+        .copyWith(updatedAtUtc: DateTime.now().toUtc());
+    await repo.save(next);
+  }
+
+  Future<void> _updateReaderTypography({
+    double? fontScale,
+    double? lineHeight,
+    double? paragraphSpacing,
+    double? readerMargin,
+    double? readerWidthFactor,
+    String? fontFamily,
+  }) async {
+    if (_activeBookProfile != null) {
+      await _saveBookOverride(
+        (p) => p.copyWith(
+          fontScale: fontScale,
+          lineHeight: lineHeight,
+          paragraphSpacing: paragraphSpacing,
+          readerMargin: readerMargin,
+          readerWidthFactor: readerWidthFactor,
+          readerFontFamily: fontFamily,
+        ),
+      );
+      return;
+    }
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .setReaderTypography(
+          fontScale: fontScale,
+          lineHeight: lineHeight,
+          paragraphSpacing: paragraphSpacing,
+          readerMargin: readerMargin,
+          readerWidthFactor: readerWidthFactor,
+          fontFamily: fontFamily,
+        );
+  }
+
+  Future<void> _updateReaderTheme(ReaderThemeId theme) async {
+    final invert =
+        theme == ReaderThemeId.dark || theme == ReaderThemeId.amberDark;
+    final highContrast =
+        theme == ReaderThemeId.highContrast || theme == ReaderThemeId.pureHigh;
+    if (_activeBookProfile != null) {
+      await _saveBookOverride(
+        (p) => p.copyWith(
+          themeId: theme,
+          invertPdf: invert,
+          highContrastPdf: highContrast,
+        ),
+      );
+      return;
+    }
+    await ref.read(settingsControllerProvider.notifier).setTheme(theme);
+  }
+
+  Future<void> _updateReaderPdfVisuals({
+    double? brightness,
+    double? contrast,
+    double? rulerHeightFraction,
+  }) async {
+    if (_activeBookProfile != null &&
+        (brightness != null || contrast != null)) {
+      await _saveBookOverride(
+        (p) => p.copyWith(pdfBrightness: brightness, pdfContrast: contrast),
+      );
+    }
+    if (rulerHeightFraction != null || _activeBookProfile == null) {
+      await ref
+          .read(settingsControllerProvider.notifier)
+          .setPdfVisuals(
+            brightness: _activeBookProfile == null ? brightness : null,
+            contrast: _activeBookProfile == null ? contrast : null,
+            rulerHeightFraction: rulerHeightFraction,
+          );
+    }
+  }
+
+  Future<void> _persistBookZoomIfActive(double zoom) async {
+    if (_activeBookProfile == null) return;
+    await _saveBookOverride((p) => p.copyWith(pdfZoomFactor: zoom));
+  }
+
   Future<void> _initHighlights(
     PdfDocument document,
     Future<String> idFuture,
   ) async {
     try {
+      final pathId = sha256Hex(widget.path);
       final documentId = await idFuture;
       if (!mounted || !identical(document, _document)) return;
       _documentId = documentId;
+      final profileRepo = ref.read(bookProfileRepositoryProvider);
+      if (pathId != documentId &&
+          profileRepo.loadSync(documentId) == null &&
+          profileRepo.loadSync(pathId) != null) {
+        final tempProfile = profileRepo.loadSync(pathId)!;
+        await profileRepo.save(
+          BookReadingProfile(
+            documentId: documentId,
+            fontScale: tempProfile.fontScale,
+            lineHeight: tempProfile.lineHeight,
+            paragraphSpacing: tempProfile.paragraphSpacing,
+            readerMargin: tempProfile.readerMargin,
+            readerWidthFactor: tempProfile.readerWidthFactor,
+            readerFontFamily: tempProfile.readerFontFamily,
+            themeId: tempProfile.themeId,
+            invertPdf: tempProfile.invertPdf,
+            highContrastPdf: tempProfile.highContrastPdf,
+            pdfBrightness: tempProfile.pdfBrightness,
+            pdfContrast: tempProfile.pdfContrast,
+            showReadingRuler: tempProfile.showReadingRuler,
+            paperMode: tempProfile.paperMode,
+            pdfZoomFactor: tempProfile.pdfZoomFactor,
+            updatedAtUtc: DateTime.now().toUtc(),
+          ),
+        );
+        await profileRepo.reset(pathId);
+      }
+      final savedProfile = profileRepo.loadSync(documentId);
+      if (savedProfile != null && savedProfile.hasOverrides && mounted) {
+        final savedZoom = savedProfile.pdfZoomFactor;
+        if (savedZoom != null &&
+            (savedZoom - _pdfVisualZoomFactor).abs() > 0.01) {
+          setState(() => _pdfVisualZoomFactor = savedZoom);
+          if (!_reflow &&
+              _pdfController.isReady &&
+              !(savedProfile.paperMode ?? _effectivePaperMode)) {
+            unawaited(
+              _applyPdfZoom(
+                zoomFactorOverride: savedZoom,
+                duration: Duration.zero,
+              ),
+            );
+          }
+        } else {
+          setState(() {});
+        }
+      }
       await _loadHighlights(document, documentId);
     } catch (_) {
       // Leave highlights unavailable if the document hash could not be read.
@@ -2681,102 +2838,223 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _openPresetsFromReader() async {
     if (!mounted) return;
-    final settings = ref.read(settingsControllerProvider);
+    final settings = _effectiveReaderSettings();
     final controller = ref.read(settingsControllerProvider.notifier);
+    final hasBookProfile = _activeBookProfile != null;
     await showPresetSelectorSheet(
       context: context,
       initialSettings: settings,
       strings: context.strings,
-      canUndo: controller.canUndo,
+      canUndo: !hasBookProfile && controller.canUndo,
       onApply: (primaryId, combinedIds, previewSettings) async {
-        await controller.update(
-          previewSettings.copyWith(
-            profileId: primaryId,
-            combinedProfileIds: combinedIds,
-          ),
-          recordUndo: true,
-        );
+        if (hasBookProfile) {
+          await _saveBookOverride(
+            (p) => p.copyWith(
+              fontScale: previewSettings.fontScale,
+              lineHeight: previewSettings.lineHeight,
+              paragraphSpacing: previewSettings.paragraphSpacing,
+              readerMargin: previewSettings.readerMargin,
+              readerWidthFactor: previewSettings.readerWidthFactor,
+              readerFontFamily: previewSettings.readerFontFamily,
+              themeId: previewSettings.themeId,
+              invertPdf: previewSettings.invertPdf,
+              highContrastPdf: previewSettings.highContrastPdf,
+              pdfBrightness: previewSettings.pdfBrightness,
+              pdfContrast: previewSettings.pdfContrast,
+              showReadingRuler: previewSettings.showReadingRuler,
+              paperMode: previewSettings.paperMode,
+            ),
+          );
+        } else {
+          await controller.update(
+            previewSettings.copyWith(
+              profileId: primaryId,
+              combinedProfileIds: combinedIds,
+            ),
+            recordUndo: true,
+          );
+        }
         if (previewSettings.focusMode && mounted && _chromeVisible) {
           _setChromeVisible(false);
         }
       },
       onUndo: controller.undoLastChange,
-      onReset: controller.resetReadingSettings,
+      onReset: hasBookProfile
+          ? () async {
+              await ref.read(bookProfileRepositoryProvider).reset(_activeDocId);
+              if (mounted) setState(() => _pdfVisualZoomFactor = 1.0);
+            }
+          : controller.resetReadingSettings,
     );
   }
 
   Future<void> _openBookProfileDialog() async {
     final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
     final repo = ref.read(bookProfileRepositoryProvider);
-    final docId = _documentId ?? sha256Hex(widget.path);
+    final docId = _activeDocId;
     final current = repo.loadSync(docId);
-    final global = ref.read(settingsControllerProvider);
+    final hasOverrides = current != null && current.hasOverrides;
+    final effective = _effectiveReaderSettings();
+    final strings = context.strings;
+
+    final themeLabel = switch (effective.themeId) {
+      ReaderThemeId.light => strings['theme_light'],
+      ReaderThemeId.paper => strings['theme_paper'],
+      ReaderThemeId.sepia => strings['theme_sepia'],
+      ReaderThemeId.cool => strings['theme_cool'],
+      ReaderThemeId.warmGray => strings['theme_warm_gray'],
+      ReaderThemeId.dark => strings['theme_dark'],
+      ReaderThemeId.amberDark => strings['theme_amber_dark'],
+      ReaderThemeId.highContrast => strings['theme_high_contrast'],
+      ReaderThemeId.pureHigh => strings['theme_pure_high'],
+    };
+    final fontPx = (effective.fontScale * 18).round();
+    final zoomPct = (_pdfVisualZoomFactor * 100).round();
+    final summaryItems = <String>[
+      fa ? 'تم: $themeLabel' : 'Theme: $themeLabel',
+      fa ? 'اندازه متن: ${toPersianDigits('$fontPx')}' : 'Text size: $fontPx',
+      fa ? 'بزرگ‌نمایی: ${toPersianDigits('$zoomPct')}٪' : 'Zoom: $zoomPct%',
+      if (effective.paperMode) fa ? 'مطالعه کاغذی: روشن' : 'Paper mode: On',
+      if (effective.showReadingRuler)
+        fa ? 'خط‌کش مطالعه: روشن' : 'Reading ruler: On',
+      if (effective.highContrastPdf)
+        fa ? 'کنتراست بالا: روشن' : 'High contrast: On',
+      if (effective.invertPdf) fa ? 'معکوس رنگ: روشن' : 'Invert colors: On',
+    ];
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(fa ? 'تنظیمات این کتاب' : 'Book reading profile'),
-        content: Text(
-          current != null && current.hasOverrides
-              ? (fa
-                    ? 'این کتاب از پروفایل اختصاصی (جدا از پیش‌فرض کلی کتاب‌ها) استفاده می‌کند.'
-                    : 'This book currently uses its own reading overrides.')
-              : (fa
-                    ? 'این کتاب از تنظیمات پیش‌فرض کتاب‌ها استفاده می‌کند. می‌توانید تنظیمات فعلی را فقط برای این کتاب ذخیره کنید.'
-                    : 'This book follows global defaults. Save current settings for this book only.'),
-        ),
-        actions: [
-          if (current != null && current.hasOverrides)
+      builder: (dialogContext) {
+        final scheme = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          title: Text(fa ? 'تنظیمات این کتاب' : 'Book reading profile'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                hasOverrides
+                    ? (fa
+                          ? 'پروفایل اختصاصی برای این کتاب فعال است. تغییر تنظیمات درون خواننده (فونت، تم، کنتراست، روشنایی، خط‌کش، مطالعه کاغذی و زوم) فقط روی همین کتاب ذخیره می‌شود.'
+                          : 'This book has its own profile. Changes inside the reader apply only to this book.')
+                    : (fa
+                          ? 'این کتاب فعلاً از پیش‌فرض همهٔ کتاب‌ها پیروی می‌کند. با ذخیره، تنظیمات فعلی فقط برای همین کتاب جدا می‌شود و تغییرات بعدی شما در این کتاب روی سایر کتاب‌ها اثر نمی‌گذارد.'
+                          : 'This book follows global defaults. Saving isolates its current settings from other books.'),
+                style: TextStyle(
+                  fontFamily: 'Vazirmatn',
+                  fontSize: 14,
+                  height: 1.6,
+                  color: scheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final label in summaryItems)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: hasOverrides
+                            ? scheme.primaryContainer
+                            : scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'Vazirmatn',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: hasOverrides
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            if (hasOverrides)
+              TextButton(
+                onPressed: () async {
+                  await repo.reset(docId);
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
+                  if (mounted) {
+                    setState(() => _pdfVisualZoomFactor = 1.0);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || _reflow) return;
+                      if (_effectivePaperMode) {
+                        unawaited(
+                          _fitPdfPageToViewport(duration: Duration.zero),
+                        );
+                      } else {
+                        unawaited(_applyPdfZoom(zoomFactorOverride: 1.0));
+                      }
+                    });
+                    _showMessage(
+                      fa
+                          ? 'تنظیمات این کتاب به پیش‌فرض برگشت.'
+                          : 'Book profile reset to defaults.',
+                    );
+                  }
+                },
+                child: Text(fa ? 'بازگشت به پیش‌فرض' : 'Reset to default'),
+              ),
             TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(fa ? 'بستن' : 'Close'),
+            ),
+            FilledButton(
               onPressed: () async {
-                await repo.reset(docId);
+                final next = BookReadingProfile(
+                  documentId: docId,
+                  fontScale: effective.fontScale,
+                  lineHeight: effective.lineHeight,
+                  paragraphSpacing: effective.paragraphSpacing,
+                  readerMargin: effective.readerMargin,
+                  readerWidthFactor: effective.readerWidthFactor,
+                  readerFontFamily: effective.readerFontFamily,
+                  themeId: effective.themeId,
+                  invertPdf: effective.invertPdf,
+                  highContrastPdf: effective.highContrastPdf,
+                  pdfBrightness: effective.pdfBrightness,
+                  pdfContrast: effective.pdfContrast,
+                  showReadingRuler: effective.showReadingRuler,
+                  paperMode: effective.paperMode,
+                  pdfZoomFactor: _pdfVisualZoomFactor,
+                  updatedAtUtc: DateTime.now().toUtc(),
+                );
+                await repo.save(next);
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 if (mounted) {
                   setState(() {});
                   _showMessage(
                     fa
-                        ? 'تنظیمات این کتاب به پیش‌فرض برگشت.'
-                        : 'Book profile reset to defaults.',
+                        ? (hasOverrides
+                              ? 'تنظیمات اختصاصی این کتاب به‌روزرسانی شد.'
+                              : 'تنظیمات فقط برای این کتاب فعال شد.')
+                        : (hasOverrides
+                              ? 'Updated this book profile.'
+                              : 'Saved settings for this book only.'),
                   );
                 }
               },
-              child: Text(fa ? 'بازگشت به پیش‌فرض' : 'Reset to default'),
+              child: Text(
+                fa
+                    ? (hasOverrides ? 'به‌روزرسانی پروفایل' : 'فقط این کتاب')
+                    : (hasOverrides ? 'Update profile' : 'Save for this book'),
+              ),
             ),
-          FilledButton(
-            onPressed: () async {
-              final next = BookReadingProfile(
-                documentId: docId,
-                fontScale: global.fontScale,
-                lineHeight: global.lineHeight,
-                paragraphSpacing: global.paragraphSpacing,
-                readerMargin: global.readerMargin,
-                readerWidthFactor: global.readerWidthFactor,
-                readerFontFamily: global.readerFontFamily,
-                themeId: global.themeId,
-                invertPdf: global.invertPdf,
-                highContrastPdf: global.highContrastPdf,
-                pdfBrightness: global.pdfBrightness,
-                pdfContrast: global.pdfContrast,
-                showReadingRuler: global.showReadingRuler,
-                paperMode: global.paperMode,
-                pdfZoomFactor: _pdfVisualZoomFactor,
-                updatedAtUtc: DateTime.now().toUtc(),
-              );
-              await repo.save(next);
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-              if (mounted) {
-                setState(() {});
-                _showMessage(
-                  fa
-                      ? 'تنظیمات فقط برای این کتاب ذخیره شد.'
-                      : 'Saved settings for this book only.',
-                );
-              }
-            },
-            child: Text(fa ? 'فقط این کتاب' : 'Save for this book'),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -4034,11 +4312,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (unlockPaperFreeZoom) {
       _sessionController.sync(paperFreeZoom: true);
     }
+    unawaited(_persistBookZoomIfActive(next));
     await _applyPdfZoom(zoomFactorOverride: next);
   }
 
   Future<void> _applyPdfFitWidth() async {
-    final settings = ref.read(settingsControllerProvider);
+    final settings = _effectiveReaderSettings();
     final fa = settings.language == AppLanguage.fa;
     if (_reflow) {
       _showMessage(
@@ -4058,11 +4337,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (unlockPaperFreeZoom) {
       _sessionController.sync(paperFreeZoom: true);
     }
+    unawaited(_persistBookZoomIfActive(1.0));
     if (!_reflowOnPdfTypography) {
       const fitWidthScale = 24 / 18;
-      await ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(fontScale: fitWidthScale);
+      await _updateReaderTypography(fontScale: fitWidthScale);
     }
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
@@ -4078,7 +4356,21 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _resetPdfToNormalView() async {
     _clearFocusCard();
-    await ref.read(settingsControllerProvider.notifier).resetPdfAppearance();
+    if (_activeBookProfile != null) {
+      await _saveBookOverride(
+        (p) => p.copyWith(
+          invertPdf: false,
+          highContrastPdf: false,
+          pdfBrightness: 0.0,
+          pdfContrast: 1.0,
+          showReadingRuler: false,
+          paperMode: false,
+          pdfZoomFactor: 1.0,
+        ),
+      );
+    } else {
+      await ref.read(settingsControllerProvider.notifier).resetPdfAppearance();
+    }
     if (!mounted) return;
     if (_reflow) _setReaderReflow(false);
     setState(() {
@@ -4094,7 +4386,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   Future<void> _openPdfSettingsSheet() async {
     if (!mounted) return;
-    final settings = ref.read(settingsControllerProvider);
+    final settings = _effectiveReaderSettings();
     final strings = context.strings;
     await showReadingSettingsPanel(
       context: context,
@@ -4113,27 +4405,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onLineHeight: _onPdfLineHeightChanged,
       onMargin: _onPdfMarginChanged,
       onWidthFactor: (value) {
-        unawaited(
-          ref
-              .read(settingsControllerProvider.notifier)
-              .setReaderTypography(readerWidthFactor: value),
-        );
+        unawaited(_updateReaderTypography(readerWidthFactor: value));
       },
       onFontFamily: _onPdfFontFamilyChanged,
       onTheme: _onPdfThemeChanged,
       onBrightness: (value) {
-        unawaited(
-          ref
-              .read(settingsControllerProvider.notifier)
-              .setPdfVisuals(brightness: value),
-        );
+        unawaited(_updateReaderPdfVisuals(brightness: value));
       },
       onContrast: (value) {
-        unawaited(
-          ref
-              .read(settingsControllerProvider.notifier)
-              .setPdfVisuals(contrast: value),
-        );
+        unawaited(_updateReaderPdfVisuals(contrast: value));
       },
       onPreserveOriginalImages: (value) {
         unawaited(
@@ -4144,11 +4424,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       },
       onOpenPresets: () => unawaited(_openPresetsFromReader()),
       onRulerHeight: (value) {
-        unawaited(
-          ref
-              .read(settingsControllerProvider.notifier)
-              .setPdfVisuals(rulerHeightFraction: value),
-        );
+        unawaited(_updateReaderPdfVisuals(rulerHeightFraction: value));
       },
       onSpeechRate: (value) {
         unawaited(
@@ -4159,9 +4435,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       onResetPdfView: () => unawaited(_resetPdfToNormalView()),
       onResetSettings: () {
         _clearFocusCard();
-        unawaited(
-          ref.read(settingsControllerProvider.notifier).resetReadingSettings(),
-        );
+        if (_activeBookProfile != null) {
+          unawaited(
+            ref.read(bookProfileRepositoryProvider).reset(_activeDocId),
+          );
+        } else {
+          unawaited(
+            ref
+                .read(settingsControllerProvider.notifier)
+                .resetReadingSettings(),
+          );
+        }
         unawaited(ref.read(speechEngineProvider).setRate(1.0));
         if (mounted) {
           setState(() {
@@ -4253,11 +4537,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _onPdfFontScaleChanged(double value) {
-    unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(fontScale: value),
-    );
+    unawaited(_updateReaderTypography(fontScale: value));
     if (_reflowOnPdfTypography) {
       _activateReflowFromPdfTypography();
     } else {
@@ -4266,29 +4546,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _onPdfLineHeightChanged(double value) {
-    unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(lineHeight: value),
-    );
+    unawaited(_updateReaderTypography(lineHeight: value));
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfFontFamilyChanged(String value) {
-    unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(fontFamily: value),
-    );
+    unawaited(_updateReaderTypography(fontFamily: value));
     _activateReflowFromPdfTypography();
   }
 
   void _onPdfMarginChanged(double value) {
-    unawaited(
-      ref
-          .read(settingsControllerProvider.notifier)
-          .setReaderTypography(readerMargin: value),
-    );
+    unawaited(_updateReaderTypography(readerMargin: value));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _reflow) return;
       unawaited(_applyPdfZoom());
@@ -4296,7 +4564,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _onPdfThemeChanged(ReaderThemeId theme) {
-    unawaited(ref.read(settingsControllerProvider.notifier).setTheme(theme));
+    unawaited(_updateReaderTheme(theme));
   }
 
   Future<void> _togglePdfPageBookmark() async {
@@ -4421,28 +4689,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             fontFamily,
           }) {
             unawaited(
-              ref
-                  .read(settingsControllerProvider.notifier)
-                  .setReaderTypography(
-                    fontScale: fontScale,
-                    lineHeight: lineHeight,
-                    paragraphSpacing: paragraphSpacing,
-                    readerMargin: readerMargin,
-                    fontFamily: fontFamily,
-                  ),
+              _updateReaderTypography(
+                fontScale: fontScale,
+                lineHeight: lineHeight,
+                paragraphSpacing: paragraphSpacing,
+                readerMargin: readerMargin,
+                fontFamily: fontFamily,
+              ),
             );
           },
       setTheme: (theme) {
-        unawaited(
-          ref.read(settingsControllerProvider.notifier).setTheme(theme),
-        );
+        unawaited(_updateReaderTheme(theme));
       },
       setWidthFactor: (factor) {
-        unawaited(
-          ref
-              .read(settingsControllerProvider.notifier)
-              .setReaderTypography(readerWidthFactor: factor),
-        );
+        unawaited(_updateReaderTypography(readerWidthFactor: factor));
       },
       setSpeechRate: (rate) {
         unawaited(
@@ -4452,9 +4712,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       },
       openPresets: () => unawaited(_openPresetsFromReader()),
       resetSettings: () {
-        unawaited(
-          ref.read(settingsControllerProvider.notifier).resetReadingSettings(),
-        );
+        if (_activeBookProfile != null) {
+          unawaited(
+            ref.read(bookProfileRepositoryProvider).reset(_activeDocId),
+          );
+        } else {
+          unawaited(
+            ref
+                .read(settingsControllerProvider.notifier)
+                .resetReadingSettings(),
+          );
+        }
         unawaited(ref.read(speechEngineProvider).setRate(1.0));
       },
     );
@@ -4754,14 +5022,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                         if (_reflow) ...[
                           IconButton(
                             key: const ValueKey('reflow_font_decrease_bottom'),
-                            onPressed: () => ref
-                                .read(settingsControllerProvider.notifier)
-                                .setReaderTypography(
-                                  fontScale: (settings.fontScale - 0.12).clamp(
-                                    0.65,
-                                    3.0,
-                                  ),
+                            onPressed: () => unawaited(
+                              _updateReaderTypography(
+                                fontScale: (settings.fontScale - 0.12).clamp(
+                                  0.65,
+                                  3.0,
                                 ),
+                              ),
+                            ),
                             tooltip: strings['reader_font_smaller'],
                             icon: const Icon(Icons.text_decrease_rounded),
                           ),
@@ -4783,14 +5051,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                           ),
                           IconButton(
                             key: const ValueKey('reflow_font_increase_bottom'),
-                            onPressed: () => ref
-                                .read(settingsControllerProvider.notifier)
-                                .setReaderTypography(
-                                  fontScale: (settings.fontScale + 0.12).clamp(
-                                    0.65,
-                                    3.0,
-                                  ),
+                            onPressed: () => unawaited(
+                              _updateReaderTypography(
+                                fontScale: (settings.fontScale + 0.12).clamp(
+                                  0.65,
+                                  3.0,
                                 ),
+                              ),
+                            ),
                             tooltip: strings['reader_font_larger'],
                             icon: const Icon(Icons.text_increase_rounded),
                           ),
