@@ -6,29 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  test('buildBetaFeedbackPayload formats category and safe metadata only', () {
-    final withVersion = buildBetaFeedbackPayload(
-      category: BetaFeedbackCategory.bug,
-      message: 'سرعت ورق‌زدن عالی بود',
-      includeVersionInfo: true,
-      fa: true,
-    );
-    expect(withVersion, contains('بازخورد نسخهٔ بتای دسترسا'));
-    expect(withVersion, contains('گزارش خطا'));
-    expect(withVersion, contains(AppConfig.appVersion));
-    expect(withVersion, contains('سرعت ورق‌زدن عالی بود'));
-
-    final withoutVersion = buildBetaFeedbackPayload(
-      category: BetaFeedbackCategory.feature,
-      message: 'Add bookmark tags',
-      includeVersionInfo: false,
-      fa: false,
-    );
-    expect(withoutVersion, contains('Feature request'));
-    expect(withoutVersion, isNot(contains(AppConfig.appVersion)));
-    expect(withoutVersion, contains('Add bookmark tags'));
-  });
-
   test('betaWelcomeDismissed persists across reloads', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -37,6 +14,14 @@ void main() {
 
     await repo.save(repo.load().copyWith(betaWelcomeDismissed: true));
     expect(repo.load().betaWelcomeDismissed, isTrue);
+  });
+
+  test('feedbackFormUrl uses HTTPS Google Form endpoint', () {
+    final uri = Uri.tryParse(AppConfig.feedbackFormUrl);
+    expect(uri, isNotNull);
+    expect(uri!.scheme, 'https');
+    expect(uri.host, 'docs.google.com');
+    expect(AppConfig.feedbackFormUrl, contains('/viewform'));
   });
 
   testWidgets(
