@@ -1593,10 +1593,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   String get _activeDocId => _documentId ?? sha256Hex(widget.path);
 
   BookReadingProfile? get _activeBookProfile {
+    final raw = ref.read(settingsControllerProvider);
     final profile = ref
         .read(bookProfileRepositoryProvider)
         .loadSync(_activeDocId);
-    return (profile != null && profile.hasOverrides) ? profile : null;
+    if (profile == null || !profile.hasMeaningfulDiffFrom(raw)) {
+      return null;
+    }
+    return profile;
   }
 
   AppSettings _effectiveReaderSettings() {
@@ -2627,7 +2631,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         !_studySnapshot.isPaused) {
       return;
     }
-    if (!essential && _studySnapshot.isFocusActive && !_studySnapshot.isPaused) {
+    if (!essential &&
+        _studySnapshot.isFocusActive &&
+        !_studySnapshot.isPaused) {
       return;
     }
     ScaffoldMessenger.of(context)
@@ -3068,6 +3074,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void> _openPresetsFromReader() async {
     if (!mounted) return;
     final settings = _effectiveReaderSettings();
+    final global = ref.read(settingsControllerProvider);
     final controller = ref.read(settingsControllerProvider.notifier);
     final hasBookProfile = _activeBookProfile != null;
     await showPresetSelectorSheet(
@@ -3077,23 +3084,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       canUndo: !hasBookProfile && controller.canUndo,
       onApply: (primaryId, combinedIds, previewSettings) async {
         if (hasBookProfile) {
-          await _saveBookOverride(
-            (p) => p.copyWith(
-              fontScale: previewSettings.fontScale,
-              lineHeight: previewSettings.lineHeight,
-              paragraphSpacing: previewSettings.paragraphSpacing,
-              readerMargin: previewSettings.readerMargin,
-              readerWidthFactor: previewSettings.readerWidthFactor,
-              readerFontFamily: previewSettings.readerFontFamily,
-              themeId: previewSettings.themeId,
-              invertPdf: previewSettings.invertPdf,
-              highContrastPdf: previewSettings.highContrastPdf,
-              pdfBrightness: previewSettings.pdfBrightness,
-              pdfContrast: previewSettings.pdfContrast,
-              showReadingRuler: previewSettings.showReadingRuler,
-              paperMode: previewSettings.paperMode,
-            ),
+          final sparse = BookReadingProfile.fromDiff(
+            documentId: _activeDocId,
+            baseline: global,
+            effective: previewSettings,
+            pdfZoomFactor: _pdfVisualZoomFactor,
+            updatedAtUtc: DateTime.now().toUtc(),
           );
+          await ref.read(bookProfileRepositoryProvider).save(sparse);
         } else {
           await controller.update(
             previewSettings.copyWith(
@@ -3118,12 +3116,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _openBookProfileDialog() async {
-    final fa = ref.read(settingsControllerProvider).language == AppLanguage.fa;
+    final global = ref.read(settingsControllerProvider);
+    final fa = global.language == AppLanguage.fa;
     final repo = ref.read(bookProfileRepositoryProvider);
     final docId = _activeDocId;
     final current = repo.loadSync(docId);
-    final hasOverrides = current != null && current.hasOverrides;
     final effective = _effectiveReaderSettings();
+    final diffProfile = BookReadingProfile.fromDiff(
+      documentId: docId,
+      baseline: global,
+      effective: effective,
+      pdfZoomFactor: _pdfVisualZoomFactor,
+      updatedAtUtc: DateTime.now().toUtc(),
+    );
+    final hasCustomDiff = diffProfile.hasOverrides;
+    final hasStoredProfile =
+        current != null && current.hasMeaningfulDiffFrom(global);
     final strings = context.strings;
 
     final themeLabel = switch (effective.themeId) {
@@ -3140,15 +3148,62 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final fontPx = (effective.fontScale * 18).round();
     final zoomPct = (_pdfVisualZoomFactor * 100).round();
     final summaryItems = <String>[
-      fa ? 'تم: $themeLabel' : 'Theme: $themeLabel',
-      fa ? 'اندازه متن: ${toPersianDigits('$fontPx')}' : 'Text size: $fontPx',
-      fa ? 'بزرگ‌نمایی: ${toPersianDigits('$zoomPct')}٪' : 'Zoom: $zoomPct%',
-      if (effective.paperMode) fa ? 'مطالعه کاغذی: روشن' : 'Paper mode: On',
-      if (effective.showReadingRuler)
-        fa ? 'خط‌کش مطالعه: روشن' : 'Reading ruler: On',
-      if (effective.highContrastPdf)
-        fa ? 'کنتراست بالا: روشن' : 'High contrast: On',
-      if (effective.invertPdf) fa ? 'معکوس رنگ: روشن' : 'Invert colors: On',
+      if (diffProfile.themeId != null)
+        fa ? 'تم: $themeLabel' : 'Theme: $themeLabel',
+      if (diffProfile.fontScale != null)
+        fa ? 'اندازه متن: ${toPersianDigits('$fontPx')}' : 'Text size: $fontPx',
+      if (diffProfile.lineHeight != null)
+        fa
+            ? 'فاصله خطوط: ${toPersianDigits(effective.lineHeight.toStringAsFixed(1))}'
+            : 'Line height: ${effective.lineHeight.toStringAsFixed(1)}',
+      if (diffProfile.readerMargin != null)
+        fa
+            ? 'حاشیه: ${toPersianDigits('${effective.readerMargin.round()}')}'
+            : 'Margin: ${effective.readerMargin.round()}',
+      if (diffProfile.readerWidthFactor != null)
+        fa
+            ? 'عرض متن: ${toPersianDigits('${(effective.readerWidthFactor * 100).round()}')}٪'
+            : 'Width: ${(effective.readerWidthFactor * 100).round()}%',
+      if (diffProfile.readerFontFamily != null)
+        fa
+            ? 'فونت: ${effective.readerFontFamily}'
+            : 'Font: ${effective.readerFontFamily}',
+      if (diffProfile.pdfZoomFactor != null)
+        fa ? 'بزرگ‌نمایی: ${toPersianDigits('$zoomPct')}٪' : 'Zoom: $zoomPct%',
+      if (diffProfile.pdfBrightness != null)
+        fa
+            ? 'روشنایی: ${toPersianDigits('${(effective.pdfBrightness * 100).round()}')}٪'
+            : 'Brightness: ${(effective.pdfBrightness * 100).round()}%',
+      if (diffProfile.pdfContrast != null)
+        fa
+            ? 'کنتراست صفحه: ${toPersianDigits('${(effective.pdfContrast * 100).round()}')}٪'
+            : 'Page contrast: ${(effective.pdfContrast * 100).round()}%',
+      if (diffProfile.paperMode != null)
+        fa
+            ? (effective.paperMode
+                  ? 'مطالعه کاغذی: روشن'
+                  : 'مطالعه کاغذی: خاموش')
+            : (effective.paperMode ? 'Paper mode: On' : 'Paper mode: Off'),
+      if (diffProfile.showReadingRuler != null)
+        fa
+            ? (effective.showReadingRuler
+                  ? 'خط‌کش مطالعه: روشن'
+                  : 'خط‌کش مطالعه: خاموش')
+            : (effective.showReadingRuler ? 'Ruler: On' : 'Ruler: Off'),
+      if (diffProfile.highContrastPdf != null)
+        fa
+            ? (effective.highContrastPdf
+                  ? 'کنتراست بالا: روشن'
+                  : 'کنتراست بالا: خاموش')
+            : (effective.highContrastPdf
+                  ? 'High contrast: On'
+                  : 'High contrast: Off'),
+      if (diffProfile.invertPdf != null)
+        fa
+            ? (effective.invertPdf ? 'معکوس رنگ: روشن' : 'معکوس رنگ: خاموش')
+            : (effective.invertPdf
+                  ? 'Invert colors: On'
+                  : 'Invert colors: Off'),
     ];
 
     await showDialog<void>(
@@ -3162,13 +3217,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                hasOverrides
+                !hasCustomDiff
                     ? (fa
-                          ? 'پروفایل اختصاصی برای این کتاب فعال است. تغییر تنظیمات درون خواننده (فونت، تم، کنتراست، روشنایی، خط‌کش، مطالعه کاغذی و زوم) فقط روی همین کتاب ذخیره می‌شود.'
-                          : 'This book has its own profile. Changes inside the reader apply only to this book.')
+                          ? 'هنوز تغییری فراتر از حالت معمول (تنظیمات پیش‌فرض) برای این کتاب انجام نشده است. فقط زمانی که حداقل یک مورد مثل اندازه متن، تم، کنتراست، روشنایی، خط‌کش، مطالعه کاغذی یا بزرگ‌نمایی را شخصی‌سازی کنید، پروفایل اختصاصی برای این کتاب فعال می‌شود.'
+                          : 'No customizations beyond normal defaults yet. Customize at least one setting (size, theme, contrast, brightness, ruler, paper mode, or zoom) before saving a per-book profile.')
+                    : hasStoredProfile
+                    ? (fa
+                          ? 'پروفایل اختصاصی فقط برای تنظیمات شخصی‌سازی‌شدهٔ زیر فعال است؛ سایر گزینه‌ها از پیش‌فرض کلی پیروی می‌کنند.'
+                          : 'Only the customized overrides below are saved for this book; all other settings follow global defaults.')
                     : (fa
-                          ? 'این کتاب فعلاً از پیش‌فرض همهٔ کتاب‌ها پیروی می‌کند. با ذخیره، تنظیمات فعلی فقط برای همین کتاب جدا می‌شود و تغییرات بعدی شما در این کتاب روی سایر کتاب‌ها اثر نمی‌گذارد.'
-                          : 'This book follows global defaults. Saving isolates its current settings from other books.'),
+                          ? 'این تغییرهای شخصی‌سازی‌شده فقط برای همین کتاب ذخیره می‌شوند و سایر گزینه‌ها همچنان از پیش‌فرض پیروی می‌کنند.'
+                          : 'Only these customized overrides will be saved for this book; unchanged options stay synced with defaults.'),
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 14,
@@ -3176,41 +3235,39 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   color: scheme.onSurface,
                 ),
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final label in summaryItems)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: hasOverrides
-                            ? scheme.primaryContainer
-                            : scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontFamily: 'Vazirmatn',
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: hasOverrides
-                              ? scheme.onPrimaryContainer
-                              : scheme.onSurfaceVariant,
+              if (summaryItems.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final label in summaryItems)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontFamily: 'Vazirmatn',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onPrimaryContainer,
+                          ),
                         ),
                       ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
           ),
           actions: [
-            if (hasOverrides)
+            if (current != null && current.hasOverrides)
               TextButton(
                 onPressed: () async {
                   await repo.reset(docId);
@@ -3241,44 +3298,32 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               child: Text(fa ? 'بستن' : 'Close'),
             ),
             FilledButton(
-              onPressed: () async {
-                final next = BookReadingProfile(
-                  documentId: docId,
-                  fontScale: effective.fontScale,
-                  lineHeight: effective.lineHeight,
-                  paragraphSpacing: effective.paragraphSpacing,
-                  readerMargin: effective.readerMargin,
-                  readerWidthFactor: effective.readerWidthFactor,
-                  readerFontFamily: effective.readerFontFamily,
-                  themeId: effective.themeId,
-                  invertPdf: effective.invertPdf,
-                  highContrastPdf: effective.highContrastPdf,
-                  pdfBrightness: effective.pdfBrightness,
-                  pdfContrast: effective.pdfContrast,
-                  showReadingRuler: effective.showReadingRuler,
-                  paperMode: effective.paperMode,
-                  pdfZoomFactor: _pdfVisualZoomFactor,
-                  updatedAtUtc: DateTime.now().toUtc(),
-                );
-                await repo.save(next);
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (mounted) {
-                  setState(() {});
-                  _showMessage(
-                    fa
-                        ? (hasOverrides
-                              ? 'تنظیمات اختصاصی این کتاب به‌روزرسانی شد.'
-                              : 'تنظیمات فقط برای این کتاب فعال شد.')
-                        : (hasOverrides
-                              ? 'Updated this book profile.'
-                              : 'Saved settings for this book only.'),
-                  );
-                }
-              },
+              onPressed: !hasCustomDiff
+                  ? null
+                  : () async {
+                      await repo.save(diffProfile);
+                      if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      if (mounted) {
+                        setState(() {});
+                        _showMessage(
+                          fa
+                              ? (hasStoredProfile
+                                    ? 'تنظیمات اختصاصی این کتاب به‌روزرسانی شد.'
+                                    : 'فقط تغییرهای شخصی‌سازی‌شده برای این کتاب ذخیره شد.')
+                              : (hasStoredProfile
+                                    ? 'Updated this book profile.'
+                                    : 'Saved customized overrides for this book.'),
+                        );
+                      }
+                    },
               child: Text(
                 fa
-                    ? (hasOverrides ? 'به‌روزرسانی پروفایل' : 'فقط این کتاب')
-                    : (hasOverrides ? 'Update profile' : 'Save for this book'),
+                    ? (hasStoredProfile
+                          ? 'به‌روزرسانی پروفایل'
+                          : 'فقط این کتاب')
+                    : (hasStoredProfile
+                          ? 'Update profile'
+                          : 'Save for this book'),
               ),
             ),
           ],
@@ -3296,7 +3341,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final bookProfile = ref
         .watch(bookProfileRepositoryProvider)
         .loadSync(activeDocId);
-    final settingsWithBookOverrides = bookProfile != null
+    final settingsWithBookOverrides =
+        (bookProfile != null && bookProfile.hasMeaningfulDiffFrom(rawSettings))
         ? bookProfile.applyTo(rawSettings)
         : rawSettings;
     final resolved = AccessibilityResolver.resolve(
